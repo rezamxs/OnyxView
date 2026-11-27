@@ -1,4 +1,4 @@
-"""Minimal PySide6 stand-in so univiewer/app.py can be IMPORTED and MainWindow
+"""Minimal PySide6 stand-in so onyxview/app.py can be IMPORTED and MainWindow
 CONSTRUCTED without Qt. It checks Python-level logic only (names, arguments,
 call order) — not Qt behaviour. Everything unknown is a universal dummy."""
 import sys, types

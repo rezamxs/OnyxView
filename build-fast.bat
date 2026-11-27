@@ -10,7 +10,7 @@ if not exist .venv\Scripts\python.exe (
     exit /b 1
 )
 call .venv\Scripts\activate.bat
-python -m PyInstaller --noconfirm --distpath dist --workpath build UniViewer.spec
+python -m PyInstaller --noconfirm --distpath dist --workpath build OnyxView.spec
 if errorlevel 1 (
     echo.
     echo BUILD FAILED - see the error above. Run build.bat for a clean build.
@@ -18,9 +18,9 @@ if errorlevel 1 (
     exit /b 1
 )
 echo.
-if exist dist\UniViewer\UniViewer.exe (
-    echo Done. The app is at: dist\UniViewer\UniViewer.exe
+if exist dist\OnyxView\OnyxView.exe (
+    echo Done. The app is at: dist\OnyxView\OnyxView.exe
 ) else (
-    echo BUILD FINISHED BUT NO EXE FOUND at dist\UniViewer\UniViewer.exe
+    echo BUILD FINISHED BUT NO EXE FOUND at dist\OnyxView\OnyxView.exe
 )
 pause

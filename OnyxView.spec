@@ -1,12 +1,12 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller one-folder build for UniViewer (Windows).
+"""PyInstaller one-folder build for OnyxView (Windows).
 
 Run from the PROJECT ROOT (where build.bat lives):
-    python -m PyInstaller --noconfirm --clean UniViewer.spec
-Output: dist/UniViewer/UniViewer.exe  (in the project root)
+    python -m PyInstaller --noconfirm --clean OnyxView.spec
+Output: dist/OnyxView/OnyxView.exe  (in the project root)
 
 NOTE: this spec MUST live in the project root, next to run.py.
-An earlier version lived in univiewer/Univiewer.spec — PyInstaller then
+An earlier version lived inside the package folder — PyInstaller then
 resolved "run.py" relative to that folder (where it does not exist) and
 created an empty dist/ folder there instead of building anything.
 No bundled fonts are needed — the app uses system fonts.
@@ -16,8 +16,8 @@ a = Analysis(
     pathex=["."],
     binaries=[],
     datas=[
-        ("univiewer/icons", "univiewer/icons"),
-        ("univiewer/icon.png", "univiewer"),
+        ("onyxview/icons", "onyxview/icons"),
+        ("onyxview/icon.png", "onyxview"),
     ],
     hiddenimports=[
         "PySide6.QtCore",
@@ -44,7 +44,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="UniViewer",
+    name="OnyxView",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -57,7 +57,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon="univiewer/icon.ico",
+    icon="onyxview/icon.ico",
 )
 coll = COLLECT(
     exe,
@@ -66,5 +66,5 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="UniViewer",
+    name="OnyxView",
 )

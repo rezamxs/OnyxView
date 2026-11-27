@@ -1,12 +1,12 @@
-"""Playback measurement helpers for UniViewer — PURE PYTHON, no Qt imports.
+"""Playback measurement helpers for OnyxView — PURE PYTHON, no Qt imports.
 
 Section (A) of the QA brief: measure first, change second. These recorders
 are the part that can be tested without a GUI; the Qt wiring (QVideoSink
 hookup, heartbeat timer) lives in app.py and is gated behind env vars so
 it costs nothing in normal playback.
 
-  UNIVIEWER_FRAME_LOG=<path.csv>      log every video-frame arrival time
-  UNIVIEWER_HEARTBEAT_LOG=<path.csv>  log UI-thread heartbeat delays
+  ONYXVIEW_FRAME_LOG=<path.csv>      log every video-frame arrival time
+  ONYXVIEW_HEARTBEAT_LOG=<path.csv>  log UI-thread heartbeat delays
 
 A frame log line is: <perf_counter seconds>,<frame width>,<frame height>
 The heartbeat log records the worst timer delay in each 5s window.
@@ -19,12 +19,12 @@ from pathlib import Path
 
 
 def frame_log_path() -> Path | None:
-    v = os.environ.get("UNIVIEWER_FRAME_LOG", "").strip()
+    v = os.environ.get("ONYXVIEW_FRAME_LOG", "").strip()
     return Path(v) if v else None
 
 
 def heartbeat_log_path() -> Path | None:
-    v = os.environ.get("UNIVIEWER_HEARTBEAT_LOG", "").strip()
+    v = os.environ.get("ONYXVIEW_HEARTBEAT_LOG", "").strip()
     return Path(v) if v else None
 
 
@@ -67,7 +67,7 @@ class FrameLog:
 
     def write_csv(self, path: Path) -> None:
         # Diagnostic-only writer: the destination comes from the operator's
-        # own environment (UNIVIEWER_FRAME_LOG). Normalise it to a resolved
+        # own environment (ONYXVIEW_FRAME_LOG). Normalise it to a resolved
         # absolute path so a relative or traversal-style value cannot land
         # somewhere unexpected.
         p = Path(path).expanduser()

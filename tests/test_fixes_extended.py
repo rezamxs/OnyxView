@@ -1,4 +1,4 @@
-"""Tests for the 2026-11-22 fixes (univiewer_fixed.zip).
+"""Tests for the 2026-11-22 fixes (onyxview_fixed.zip).
 
 Covers everything verifiable without a live GUI: natural sort on fancy
 digits (bug 3), open-from-file start index (bug 1), the click detector
@@ -15,10 +15,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from univiewer import playlist
-from univiewer.clicks import ClickDetector
-from univiewer.logsetup import init_logging, log_path
-from univiewer.measure import format_bytes
+from onyxview import playlist
+from onyxview.clicks import ClickDetector
+from onyxview.logsetup import init_logging, log_path
+from onyxview.measure import format_bytes
 
 
 class TestNaturalKeyFancyDigits(unittest.TestCase):
@@ -175,7 +175,7 @@ class TestLogSetup(unittest.TestCase):
         self._old_hook = sys.excepthook
         # a fresh handler set per test (the singleton logger keeps the
         # file open, which blocks TemporaryDirectory cleanup on Windows)
-        self.log = logging.getLogger("univiewer")
+        self.log = logging.getLogger("onyxview")
         for h in list(self.log.handlers):
             self.log.removeHandler(h)
             h.close()
@@ -212,13 +212,13 @@ class TestFitSize(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_small_image_keeps_native_size(self):
-        from univiewer.app import _fit_size
+        from onyxview.app import _fit_size
         from PySide6.QtCore import QRect
         self.assertEqual(_fit_size(500, 400, QRect(0, 0, 1920, 1080)),
                          (500, 400))
 
     def test_large_image_capped_at_90_percent(self):
-        from univiewer.app import _fit_size
+        from onyxview.app import _fit_size
         from PySide6.QtCore import QRect
         aw, ah = 1366, 728   # work area of the dev machine's screen
         w, h = _fit_size(4000, 3000, QRect(0, 0, aw, ah))
@@ -228,13 +228,13 @@ class TestFitSize(unittest.TestCase):
         self.assertAlmostEqual(w / h, 4000 / 3000, delta=0.02)
 
     def test_tiny_image_upscaled_to_360(self):
-        from univiewer.app import _fit_size
+        from onyxview.app import _fit_size
         from PySide6.QtCore import QRect
         w, h = _fit_size(100, 50, QRect(0, 0, 1920, 1080))
         self.assertEqual((w, h), (360, 180))
 
     def test_degenerate_size_gets_default(self):
-        from univiewer.app import _fit_size
+        from onyxview.app import _fit_size
         self.assertEqual(_fit_size(0, 0), (800, 600))
 
 
@@ -289,13 +289,13 @@ class _WindowCase(unittest.TestCase):
         from PySide6.QtCore import QSettings
         self.tmp = tempfile.TemporaryDirectory()
         # PySide6 6.12's QSettings(org, app) ignores setDefaultFormat/
-        # setPath — the app's UNIVIEWER_SETTINGS_INI hook is the reliable
+        # setPath — the app's ONYXVIEW_SETTINGS_INI hook is the reliable
         # isolation (real registry stays untouched).
         self.ini = str(Path(self.tmp.name) / "prefs.ini")
-        os.environ["UNIVIEWER_SETTINGS_INI"] = self.ini
+        os.environ["ONYXVIEW_SETTINGS_INI"] = self.ini
 
     def tearDown(self):
-        os.environ.pop("UNIVIEWER_SETTINGS_INI", None)
+        os.environ.pop("ONYXVIEW_SETTINGS_INI", None)
         self.tmp.cleanup()
 
     def _make_images(self, names):
@@ -315,7 +315,7 @@ class TestEndOfPlaylistStay(_WindowCase):
     file 0. Manual Next/Prev still wrap; loop ON replays the same file."""
 
     def _window(self, root):
-        from univiewer.app import MainWindow
+        from onyxview.app import MainWindow
         w = MainWindow(initial_paths=[str(root / "01.jpg")])
         w.show()
         return w
@@ -358,31 +358,31 @@ class TestLangAndSpeedPersistence(_WindowCase):
 
     def _settings(self):
         from PySide6.QtCore import QSettings
-        # the SAME INI the window reads via the UNIVIEWER_SETTINGS_INI hook
+        # the SAME INI the window reads via the ONYXVIEW_SETTINGS_INI hook
         return QSettings(self.ini, QSettings.Format.IniFormat)
 
     def test_saved_lang_is_honoured(self):
-        from univiewer.app import MainWindow
+        from onyxview.app import MainWindow
         self._settings().setValue("lang", "fa")
         self._settings().sync()
         w = MainWindow()
         self.assertEqual(w.lang, "fa")
 
     def test_first_launch_defaults_to_english(self):
-        from univiewer.app import MainWindow
+        from onyxview.app import MainWindow
         self._settings().clear()
         w = MainWindow()
         self.assertEqual(w.lang, "en")
 
     def test_garbage_lang_falls_back_to_english(self):
-        from univiewer.app import MainWindow
+        from onyxview.app import MainWindow
         self._settings().setValue("lang", "de")
         self._settings().sync()
         w = MainWindow()
         self.assertEqual(w.lang, "en")
 
     def test_toggle_lang_persists(self):
-        from univiewer.app import MainWindow
+        from onyxview.app import MainWindow
         self._settings().clear()
         w = MainWindow()
         w.toggle_lang()
@@ -390,7 +390,7 @@ class TestLangAndSpeedPersistence(_WindowCase):
         self.assertEqual(self._settings().value("lang"), "fa")
 
     def test_saved_speed_restored_to_combo(self):
-        from univiewer.app import MainWindow, SPEED_STEPS
+        from onyxview.app import MainWindow, SPEED_STEPS
         self._settings().clear()
         self._settings().setValue("speed", 1.5)
         self._settings().sync()
@@ -404,7 +404,7 @@ class TestZoomPreservesPan(_WindowCase):
 
     def test_zoom_keeps_viewport_fraction(self):
         from PySide6.QtCore import QEventLoop, Qt, QTimer
-        from univiewer.app import MainWindow
+        from onyxview.app import MainWindow
         root = self.tmp.name
         from PySide6.QtGui import QImage
         img = QImage(2200, 1400, QImage.Format.Format_RGB32)
@@ -456,7 +456,7 @@ class TestGifLazyAndBroken(_WindowCase):
 
     def test_animated_gif_plays_lazily(self):
         from PySide6.QtCore import QEventLoop, QTimer
-        from univiewer.app import MainWindow
+        from onyxview.app import MainWindow
         w = MainWindow(initial_paths=[str(self._make_gif(12))])
         w.show()
         loop = QEventLoop(); QTimer.singleShot(300, loop.quit); loop.exec()
@@ -467,7 +467,7 @@ class TestGifLazyAndBroken(_WindowCase):
 
     def test_truncated_gif_does_not_crash(self):
         from PySide6.QtCore import QEventLoop, QTimer
-        from univiewer.app import MainWindow
+        from onyxview.app import MainWindow
         src = self._make_gif(12, "to_trunc.gif")
         raw = src.read_bytes()
         p = Path(self.tmp.name) / "media" / "trunc.gif"
@@ -486,7 +486,7 @@ class TestGifLazyAndBroken(_WindowCase):
 
     def test_garbage_animation_file_falls_back_to_still_or_error(self):
         from PySide6.QtCore import QEventLoop, QTimer
-        from univiewer.app import MainWindow
+        from onyxview.app import MainWindow
         p = Path(self.tmp.name) / "media" / "junk.gif"
         p.parent.mkdir(exist_ok=True)
         p.write_bytes(b"GIF89a" + b"\x00" * 64)

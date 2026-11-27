@@ -1,4 +1,4 @@
-"""Bilingual strings for UniViewer — PURE PYTHON, no Qt imports.
+"""Bilingual strings for OnyxView — PURE PYTHON, no Qt imports.
 
 Both dicts must have exactly the same keys (tests check this).
 Default language is Persian ("fa"); English ("en") is the toggle.
@@ -14,7 +14,7 @@ def to_persian_digits(s) -> str:
 
 STRINGS = {
     "en": {
-        "appName": "UniViewer",
+        "appName": "OnyxView",
         "welcome": "Drop files or a folder here,\nor open files with Ctrl+O",
         "openFile": "Open files",
         "openFolder": "Open folder",
@@ -81,7 +81,7 @@ STRINGS = {
         "modeCanvas": "Frame",
     },
     "fa": {
-        "appName": "یونی‌ویوئر",
+        "appName": "اونیکس‌ویو",
         "welcome": "فایل‌ها یا یک پوشه را اینجا رها کنید،\nیا با Ctrl+O فایل باز کنید",
         "openFile": "باز کردن فایل‌ها",
         "openFolder": "باز کردن پوشه",

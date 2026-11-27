@@ -1,11 +1,11 @@
-"""Tests for univiewer._env — pure python, no Qt."""
+"""Tests for onyxview._env — pure python, no Qt."""
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from univiewer._env import choose_video_engine
+from onyxview._env import choose_video_engine
 
 
 class TestVideoEngineChoice(unittest.TestCase):

@@ -1,11 +1,11 @@
-"""Tests for univiewer.measure (pure python, no Qt)."""
+"""Tests for onyxview.measure (pure python, no Qt)."""
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from univiewer.measure import FrameLog, HeartbeatLog, format_bytes, is_tall_or_wide
+from onyxview.measure import FrameLog, HeartbeatLog, format_bytes, is_tall_or_wide
 
 
 class TestFrameLog(unittest.TestCase):

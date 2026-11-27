@@ -11,8 +11,8 @@ from qtstub import State, QSettings, QCursor, _Pt, QMenu, QLineEdit, QDialog, QT
 ROOT = sys.argv[1] if len(sys.argv) > 1 else str(HERE.parent)
 sys.path.insert(0, ROOT)
 import importlib
-app = importlib.import_module("univiewer.app")
-from univiewer import aspect as A
+app = importlib.import_module("onyxview.app")
+from onyxview import aspect as A
 
 ok = lambda m: print("  ok  -", m)
 def check(cond, msg):
@@ -221,7 +221,7 @@ win._show_video_menu = app.MainWindow._show_video_menu.__get__(win)
 win._show_video_menu(_Pt(1, 1))
 check(any(not s.enabled for s in win._video_menu.subs) and any("VLC" in a.text for a in win._video_menu.actions), "ratio submenus disabled + 'needs VLC' hint on the Qt engine")
 
-print("11) UNIVIEWER_VIDEO_ENGINE=qt is honoured (was never consulted before)")
+print("11) ONYXVIEW_VIDEO_ENGINE=qt is honoured (was never consulted before)")
 win._video_engine = "qt"; check(win._vlc_play(tmp / "a.mp4") is False, "_vlc_play refuses when the engine is qt")
 
 print("12) closeEvent never creates anything")

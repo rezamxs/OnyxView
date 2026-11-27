@@ -1,4 +1,4 @@
-"""Playlist logic for UniViewer — PURE PYTHON, no Qt imports.
+"""Playlist logic for OnyxView — PURE PYTHON, no Qt imports.
 
 This is the heart of the app: the user selects many mixed files at once
 (photos + voice notes + GIF + video) and they all become ONE playlist.

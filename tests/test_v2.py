@@ -6,8 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from univiewer import aspect as A  # noqa: E402
-from univiewer import clicks, i18n  # noqa: E402
+from onyxview import aspect as A  # noqa: E402
+from onyxview import clicks, i18n  # noqa: E402
 
 
 class ParseRatioTests(unittest.TestCase):

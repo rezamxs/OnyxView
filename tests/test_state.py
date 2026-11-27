@@ -1,4 +1,4 @@
-"""Tests for univiewer.state (pure python, no Qt).
+"""Tests for onyxview.state (pure python, no Qt).
 
 Covers the section (B) state-transition test: video -> photo -> audio
 -> video, printing the state after every transition.
@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from univiewer.state import FileState, controls_for_kind, transition_states
+from onyxview.state import FileState, controls_for_kind, transition_states
 
 
 class TestFileState(unittest.TestCase):

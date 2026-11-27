@@ -1,5 +1,5 @@
 @echo off
-REM Run UniViewer straight from source — NO build, NO waiting.
+REM Run OnyxView straight from source — NO build, NO waiting.
 REM Use this while testing changes: edit a .py file, close the app,
 REM double-click run.bat again and the change is live immediately.
 REM

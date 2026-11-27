@@ -1,4 +1,4 @@
-"""UniViewer — a simple, robust Windows media viewer (PySide6 QWidget).
+"""OnyxView — a simple, robust Windows media viewer (PySide6 QWidget).
 
 Design decisions (learned from the old GlassViewer):
   * Plain QMainWindow with the native window frame — no QML, no frameless
@@ -107,10 +107,10 @@ from .thumbs import THUMB_PX, ThumbSignals, ThumbTask
 from .clicks import ButtonClick, ClickDetector
 from .logsetup import init_logging
 
-log = logging.getLogger("univiewer")
+log = logging.getLogger("onyxview")
 
 SPEED_STEPS = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0]
-SINGLE_INSTANCE_NAME = "UniViewerSingleInstance"
+SINGLE_INSTANCE_NAME = "OnyxViewSingleInstance"
 KIND_ICON = {KIND_VIDEO: "clapperboard", KIND_AUDIO: "music",
              KIND_IMAGE: "image", KIND_ANIMATED: "image-play"}
 
@@ -146,7 +146,7 @@ else:
 def _resource_file(rel: str) -> Path | None:
     """A bundled file (icons/, icon.png) — works from source and frozen."""
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
-        p = Path(sys._MEIPASS) / "univiewer" / rel
+        p = Path(sys._MEIPASS) / "onyxview" / rel
         if p.is_file():
             return p
     p = Path(__file__).parent / rel
@@ -290,14 +290,14 @@ class MainWindow(QMainWindow):
     def __init__(self, initial_paths=None):
         super().__init__()
         self.setStyleSheet(APP_QSS)
-        self.settings = QSettings("UniViewer", "UniViewer")
-        if os.environ.get("UNIVIEWER_SETTINGS_INI"):
+        self.settings = QSettings("OnyxView", "OnyxView")
+        if os.environ.get("ONYXVIEW_SETTINGS_INI"):
             # Test/smoke isolation: point prefs at a disposable INI file so
             # automated runs never touch the real registry (PySide6 6.12's
             # QSettings(org, app) ignores setDefaultFormat/setPath — the
             # env var is the reliable hook).
             self.settings = QSettings(
-                os.environ["UNIVIEWER_SETTINGS_INI"], QSettings.Format.IniFormat)
+                os.environ["ONYXVIEW_SETTINGS_INI"], QSettings.Format.IniFormat)
         # Decision 2026-11-23: the saved language is honoured again.
         # First launch is English; toggle_lang() persists the choice, so
         # a Persian user keeps Persian across launches.
@@ -367,12 +367,12 @@ class MainWindow(QMainWindow):
         # GUI thread 400-600ms per present (heartbeat.csv) and frames
         # arrived in bursts (frames.csv) — the reported stutter. VLC is
         # the default engine when python-vlc is importable; env
-        # UNIVIEWER_VIDEO_ENGINE=qt forces the old Qt engine.
+        # ONYXVIEW_VIDEO_ENGINE=qt forces the old Qt engine.
         # python-vlc is imported on the first video (_load_vlc), so whether it
         # is usable is decided THERE; a failed import falls back to Qt exactly
         # as a missing module always did.
         self._video_engine = choose_video_engine(
-            True, os.environ.get("UNIVIEWER_VIDEO_ENGINE"))
+            True, os.environ.get("ONYXVIEW_VIDEO_ENGINE"))
         self._vlc_inst = None
         self._vlc_player = None
         self._vlc_media_active = False
@@ -435,7 +435,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self):
-        self.setWindowTitle("UniViewer")
+        self.setWindowTitle("OnyxView")
         icon_png = _resource_file("icon.png")
         if icon_png:
             self.setWindowIcon(QIcon(str(icon_png)))
@@ -872,7 +872,7 @@ class MainWindow(QMainWindow):
     def _wire_measurement(self):
         """QVideoSink frame-arrival log + 16ms UI heartbeat log.
 
-        Both are OFF unless UNIVIEWER_FRAME_LOG / UNIVIEWER_HEARTBEAT_LOG
+        Both are OFF unless ONYXVIEW_FRAME_LOG / ONYXVIEW_HEARTBEAT_LOG
         are set, so normal playback pays nothing for them. See README
         'Measuring playback' for the runbook and the A/B table."""
         try:
@@ -2327,7 +2327,7 @@ class MainWindow(QMainWindow):
         by video painting, which is the whole reason this engine exists
         (see choose_video_engine). Returns False so the caller falls back
         to the Qt engine when python-vlc/libvlc is missing or errors."""
-        # (also honours UNIVIEWER_VIDEO_ENGINE=qt, which was never consulted)
+        # (also honours ONYXVIEW_VIDEO_ENGINE=qt, which was never consulted)
         if self._video_engine != "vlc" or _load_vlc() is None:
             return False
         try:
@@ -3550,7 +3550,7 @@ def _start_instance_server(holder: dict):
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     init_logging()
-    app = QApplication(["UniViewer"])
+    app = QApplication(["OnyxView"])
     try:
         # Qt 6 refuses to decode images larger than 256 MB by default (> ~64 MP
         # photos, very long screenshots): they showed "could not open".

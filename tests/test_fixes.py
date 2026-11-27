@@ -1,6 +1,6 @@
 """Regression tests for the review fixes. Pure Python — no Qt / PySide6 needed.
 
-Run from the folder that contains `univiewer/` and `tests/`:
+Run from the folder that contains `onyxview/` and `tests/`:
     python -m unittest discover -s tests -v
 """
 import logging
@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from univiewer import clicks, i18n, logsetup, measure, playlist  # noqa: E402
+from onyxview import clicks, i18n, logsetup, measure, playlist  # noqa: E402
 
 
 class NaturalKeyTests(unittest.TestCase):
@@ -181,7 +181,7 @@ class LoggingTests(unittest.TestCase):
                 lg.warning("hello-from-test")
                 for h in lg.handlers:
                     h.flush()
-                text = (Path(d) / "UniViewer" / "univiewer.log").read_text(encoding="utf-8")
+                text = (Path(d) / "OnyxView" / "onyxview.log").read_text(encoding="utf-8")
                 self.assertIn("hello-from-test", text)
                 self.assertIsNot(sys.excepthook, old_hook)
             finally:

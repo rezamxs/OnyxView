@@ -4,11 +4,11 @@ The app has >100 `except Exception: pass` blocks, so real bugs vanish
 silently (e.g. the shadowed _checker_pixmap TypeError that was only found
 by accident). This module gives them somewhere to go:
 
-  * rotating log file: %LOCALAPPDATA%\\UniViewer\\univiewer.log
+  * rotating log file: %LOCALAPPDATA%\\OnyxView\\onyxview.log
   * sys.excepthook / threading.excepthook -> log (PySide6 routes uncaught
     slot exceptions through sys.excepthook, and a windowed .exe has no
     console to show them)
-  * UNIVIEWER_LOG=debug  -> verbose
+  * ONYXVIEW_LOG=debug  -> verbose
 """
 from __future__ import annotations
 
@@ -19,20 +19,20 @@ import sys
 import threading
 from pathlib import Path
 
-LOG_NAME = "univiewer"
+LOG_NAME = "onyxview"
 
 
 def log_path() -> Path:
     base = os.environ.get("LOCALAPPDATA") or os.path.join(
         os.path.expanduser("~"), ".local", "state")
-    return Path(base) / "UniViewer" / "univiewer.log"
+    return Path(base) / "OnyxView" / "onyxview.log"
 
 
 def init_logging() -> logging.Logger:
     log = logging.getLogger(LOG_NAME)
     if log.handlers:                      # already initialised
         return log
-    debug = os.environ.get("UNIVIEWER_LOG", "").strip().lower() == "debug"
+    debug = os.environ.get("ONYXVIEW_LOG", "").strip().lower() == "debug"
     log.setLevel(logging.DEBUG if debug else logging.INFO)
     try:
         p = log_path()

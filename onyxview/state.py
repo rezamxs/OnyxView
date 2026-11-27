@@ -1,4 +1,4 @@
-"""Per-file playback state for UniViewer — PURE PYTHON, no Qt imports.
+"""Per-file playback state for OnyxView — PURE PYTHON, no Qt imports.
 
 Section (B) of the QA brief: the UI must react to the file kind, and
 *every* piece of state from the previous file must be reset when the file

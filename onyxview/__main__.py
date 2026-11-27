@@ -1,9 +1,9 @@
-"""`python -m univiewer` entry point."""
+"""`python -m onyxview` entry point."""
 from __future__ import annotations
 
 import sys
 
-# Media-backend override (see univiewer/_env.py): must run before any
+# Media-backend override (see onyxview/_env.py): must run before any
 # Qt import, so Qt picks the requested multimedia backend.
 from ._env import apply_media_backend_override
 apply_media_backend_override()

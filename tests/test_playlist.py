@@ -1,4 +1,4 @@
-"""Unit tests for univiewer.playlist and univiewer.i18n.
+"""Unit tests for onyxview.playlist and onyxview.i18n.
 
 Pure Python — stdlib unittest only, no Qt, no pytest. Runs on Linux too:
     python3 -m unittest discover -s tests -v
@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from univiewer import i18n, playlist
+from onyxview import i18n, playlist
 
 
 class TestNaturalKey(unittest.TestCase):
