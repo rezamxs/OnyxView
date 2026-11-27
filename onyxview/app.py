@@ -159,85 +159,90 @@ def _qicon(name: str) -> QIcon:
     return QIcon(str(p)) if p else QIcon()
 
 # One accent colour only — the reference sample's blue.
-ACCENT = "#2F71E3"
+ACCENT = "#3B82F6"
 
-# Flat near-black theme, matched to the user's reference sample
-# (background #070708, white foreground, accent #2F71E3, hairline 1px
-# borders, rounded cards, segmented look). QWidget has no real blur API
-# and this design does not need one: solid surfaces + hairlines.
+# Dark "liquid glass" theme. QWidget has no real blur API, so the glass
+# look is composed from translucent surfaces (rgba backgrounds that let
+# the media show through), hairline top-lit borders and one accent.
+# Tokens: base #0A0A0C · surface glass rgba(255,255,255,0.05-0.10) over
+# #131318/#1A1A20 · hairline rgba(255,255,255,0.14) · text #F4F4F5 /
+# muted #A1A1AA · accent #3B82F6. Text keeps >= 4.5:1 contrast.
 APP_QSS = """
-QMainWindow { background: #070708; }
-QWidget { color: #FFFFFF; font-family: "Segoe UI", "Vazirmatn", sans-serif; font-size: 14px; }
+QMainWindow { background: #0A0A0C; }
+QWidget { color: #F4F4F5; font-family: "Segoe UI", "Vazirmatn", sans-serif; font-size: 14px; }
 QToolBar { background: transparent; border: none; spacing: 4px; padding: 5px 8px; }
-QToolBar::separator { background: rgba(255,255,255,0.12); width: 1px; margin: 6px 5px; }
-/* Text-only toolbar buttons (names instead of icons): a quiet pill that
-   lights up on hover and shows the accent when checked. */
+QToolBar::separator { background: rgba(255,255,255,0.14); width: 1px; margin: 6px 5px; }
+/* Text-only toolbar buttons (names instead of icons): a quiet glass
+   pill that lights up on hover and shows the accent when checked. */
 QToolButton {
   background: transparent; color: #D4D4D8; border: 1px solid transparent;
-  border-radius: 9px; padding: 5px 11px; font-size: 12px;
+  border-radius: 10px; padding: 5px 11px; font-size: 12px;
   font-family: "Segoe UI", "Vazirmatn", sans-serif; font-weight: 500;
 }
-QToolButton:hover { background: rgba(255,255,255,0.07);
-  border-color: rgba(255,255,255,0.10); color: #FFFFFF; }
-QToolButton:pressed { background: rgba(47,113,227,0.35); color: #FFFFFF; }
-QToolButton:checked { background: rgba(47,113,227,0.22);
-  border-color: rgba(47,113,227,0.55); color: #FFFFFF; }
-QListWidget { background: #101013; border: 1px solid rgba(255,255,255,0.08);
-  border-radius: 12px; padding: 6px; outline: none; }
-QListWidget::item { padding: 6px 10px; border-radius: 8px; color: #E5E7EB; }
-QListWidget::item:hover { background: rgba(255,255,255,0.06); }
-QListWidget::item:selected { background: rgba(47,113,227,0.22); color: #FFFFFF;
-  border: 1px solid rgba(47,113,227,0.55); }
+QToolButton:hover { background: rgba(255,255,255,0.09);
+  border-color: rgba(255,255,255,0.16); color: #FFFFFF; }
+QToolButton:pressed { background: rgba(59,130,246,0.40); color: #FFFFFF; }
+QToolButton:checked { background: rgba(59,130,246,0.24);
+  border-color: rgba(59,130,246,0.60); color: #FFFFFF; }
+QListWidget { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.10);
+  border-radius: 14px; padding: 6px; outline: none; }
+QListWidget::item { padding: 6px 10px; border-radius: 9px; color: #E4E4E7; }
+QListWidget::item:hover { background: rgba(255,255,255,0.08); }
+QListWidget::item:selected { background: rgba(59,130,246,0.24); color: #FFFFFF;
+  border: 1px solid rgba(59,130,246,0.60); }
 QSplitter::handle { background: transparent; width: 2px; }
-/* Floating control pill — a flat rounded card over the media. */
+/* Floating control pill — translucent glass card over the media:
+   the video/photo shows through the 82% ink, hairline top-lit border. */
 QWidget#controlPill {
-  background: #141417;
-  border: 1px solid rgba(255,255,255,0.08);
-  border-radius: 16px;
+  background: rgba(19,19,24,0.82);
+  border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 20px;
 }
-/* Circular icon buttons — flat dark, accent on press/checked. */
+/* Circular icon buttons — glass circles, accent on press/checked. */
 QPushButton#iconButton {
-  background: #1B1B20; border: 1px solid rgba(255,255,255,0.10);
+  background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.14);
   border-radius: 20px; min-width: 40px; max-width: 40px; min-height: 40px; max-height: 40px;
   font-size: 16px; padding: 0px;
 }
-QPushButton#iconButton:hover { background: #242429;
-  border: 1px solid rgba(255,255,255,0.18); }
-QPushButton#iconButton:pressed { background: #2F71E3; }
-QPushButton#iconButton:checked { background: rgba(47,113,227,0.30);
-  border: 1px solid rgba(47,113,227,0.60); }
-QPushButton#iconButton:disabled { color: #52525B; background: #17171A; }
-/* Play = the one emphasized control: solid accent circle. */
+QPushButton#iconButton:hover { background: rgba(255,255,255,0.13);
+  border: 1px solid rgba(255,255,255,0.24); }
+QPushButton#iconButton:pressed { background: #3B82F6; }
+QPushButton#iconButton:checked { background: rgba(59,130,246,0.30);
+  border: 1px solid rgba(59,130,246,0.65); }
+QPushButton#iconButton:disabled { color: #5B5B63; background: rgba(255,255,255,0.04); }
+/* Play = the one emphasized control: accent-glass circle. */
 QPushButton#playButton {
-  background: #2F71E3;
-  border: 1px solid rgba(255,255,255,0.25); border-radius: 24px;
+  background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+      stop:0 #4C8DF2, stop:1 #2E6BE0);
+  border: 1px solid rgba(255,255,255,0.35); border-radius: 24px;
   min-width: 48px; max-width: 48px; min-height: 48px; max-height: 48px;
   font-size: 18px; color: #FFFFFF; padding: 0px;
 }
-QPushButton#playButton:hover { background: #4D87E8; }
+QPushButton#playButton:hover { background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+      stop:0 #5E9AF4, stop:1 #3B79E8); }
 QPushButton#playButton:pressed { background: #245CC0; }
-QComboBox { background: #1B1B20; border: 1px solid rgba(255,255,255,0.10);
+QComboBox { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.14);
   border-radius: 10px; padding: 4px 8px; min-height: 28px; }
-QComboBox:hover { border: 1px solid rgba(255,255,255,0.20); }
+QComboBox:hover { border: 1px solid rgba(255,255,255,0.24); }
 QComboBox::drop-down { border: none; }
-QComboBox QAbstractItemView { background: #141417; border: 1px solid rgba(255,255,255,0.10);
-  border-radius: 10px; selection-background-color: rgba(47,113,227,0.30); }
-QSlider::groove:horizontal { background: #2A2A31; height: 5px; border-radius: 2px; }
-QSlider::handle:horizontal { background: #FFFFFF; border: 1px solid rgba(47,113,227,0.8);
+QComboBox QAbstractItemView { background: #131318; border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 10px; selection-background-color: rgba(59,130,246,0.35); }
+QSlider::groove:horizontal { background: rgba(255,255,255,0.16); height: 5px; border-radius: 2px; }
+QSlider::handle:horizontal { background: #FFFFFF; border: 1px solid rgba(59,130,246,0.8);
   width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; }
-QSlider::sub-page:horizontal { background: #2F71E3; height: 5px; border-radius: 2px; }
-QSlider::groove:horizontal:hover { background: #34343B; }
-QMenu { background: #141417; border: 1px solid rgba(255,255,255,0.10);
-  border-radius: 10px; padding: 6px; }
-QMenu::item { padding: 7px 24px 7px 14px; border-radius: 6px; color: #FFFFFF;
+QSlider::sub-page:horizontal { background: #3B82F6; height: 5px; border-radius: 2px; }
+QSlider::groove:horizontal:hover { background: rgba(255,255,255,0.24); }
+QMenu { background: rgba(19,19,24,0.94); border: 1px solid rgba(255,255,255,0.14);
+  border-radius: 12px; padding: 6px; }
+QMenu::item { padding: 7px 24px 7px 14px; border-radius: 8px; color: #F4F4F5;
   background: transparent; }
-QMenu::item:selected { background: rgba(47,113,227,0.30); }
-QMenu::item:disabled { color: #71717A; }
-QMenu::separator { height: 1px; background: rgba(255,255,255,0.08);
+QMenu::item:selected { background: rgba(59,130,246,0.35); }
+QMenu::item:disabled { color: #8A8A93; }
+QMenu::separator { height: 1px; background: rgba(255,255,255,0.10);
   margin: 5px 8px; }
 QMenu::right-arrow { width: 0px; height: 0px; }
-QToolTip { background: #141417; color: #FFFFFF; padding: 4px 8px;
-  border: 1px solid rgba(255,255,255,0.12); }
+QToolTip { background: rgba(19,19,24,0.94); color: #F4F4F5; padding: 4px 8px;
+  border: 1px solid rgba(255,255,255,0.16); }
 """
 
 
@@ -458,14 +463,14 @@ class MainWindow(QMainWindow):
         # checkerboard behind transparent images via the palette, and
         # a stylesheet background would cover it.
         self.image_label.setStyleSheet(
-            "border: 1px solid rgba(255,255,255,0.08);")
+            "border: 1px solid rgba(255,255,255,0.12);")
         # Images live in a scroll area so a zoomed photo can be panned.
         self._image_scroll = QScrollArea()
         self._image_scroll.setWidget(self.image_label)
         self._image_scroll.setWidgetResizable(False)
         self._image_scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._image_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        self._image_scroll.setStyleSheet("background:#111;")
+        self._image_scroll.setStyleSheet("background:#0A0A0C;")
         self._image_scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._image_scroll.setVerticalScrollBarPolicy(
@@ -473,7 +478,7 @@ class MainWindow(QMainWindow):
         self._image_scroll.viewport().installEventFilter(self)
         self.image_label.installEventFilter(self)
         self.audio_label = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
-        self.audio_label.setStyleSheet("background:#111; color:#eee; font-size:18px;")
+        self.audio_label.setStyleSheet("background:#0F0F12; color:#F4F4F5; font-size:18px;")
         self.audio_label.setWordWrap(True)
         # libVLC host (page 3): a black container page; the native
         # vlc_frame floats INSIDE it and is oversized/centered for fill
@@ -496,7 +501,7 @@ class MainWindow(QMainWindow):
 
         self.welcome_label = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
         self.welcome_label.setStyleSheet(
-            "color:#9CA3AF; font-size:15px; font-weight:400;")
+            "color:#A1A1AA; font-size:15px; font-weight:400;")
         self.welcome_label.setWordWrap(True)
 
         center = QWidget()
@@ -723,8 +728,8 @@ class MainWindow(QMainWindow):
         # Time bubble over the seek bar on hover (F1).
         self._seek_bubble = QLabel(self.pill)
         self._seek_bubble.setStyleSheet(
-            "background: #141417; color: #FFFFFF; "
-            "border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; "
+            "background: rgba(19,19,24,0.90); color: #F4F4F5; "
+            "border: 1px solid rgba(255,255,255,0.16); border-radius: 8px; "
             "padding: 3px 8px; font-size: 12px; "
             "font-family: Consolas, 'Courier New', monospace;")
         self._seek_bubble.hide()
@@ -732,16 +737,16 @@ class MainWindow(QMainWindow):
         # Info chip (F6): "6 / 6 · 1920×1080 · 2.4 MB", toggled with I.
         self._info_chip = QLabel(center)
         self._info_chip.setStyleSheet(
-            "background: #141417; color: #FFFFFF; "
-            "border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; "
+            "background: rgba(19,19,24,0.90); color: #F4F4F5; "
+            "border: 1px solid rgba(255,255,255,0.16); border-radius: 10px; "
             "padding: 5px 10px; font-size: 12px;")
         self._info_chip.hide()
 
         # Toast overlay (replaces the status bar — one less strip).
         self._toast_label = QLabel(center)
         self._toast_label.setStyleSheet(
-            "background: #141417; color: #FFFFFF; "
-            "border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; "
+            "background: rgba(19,19,24,0.90); color: #F4F4F5; "
+            "border: 1px solid rgba(255,255,255,0.16); border-radius: 12px; "
             "padding: 8px 14px; font-size: 13px;")
         self._toast_label.hide()
         self._toast_timer = QTimer(self)
@@ -754,8 +759,10 @@ class MainWindow(QMainWindow):
         # where the letterbox was black (user report 2026-11-21,
         # image 4). Making the overlays native too puts them in the same
         # HWND z-order, where raise_() in _position_overlays really wins
-        # over the video frame. Their QSS backgrounds are opaque (#141417),
-        # so nothing visual is lost.
+        # over the video frame. Their QSS backgrounds are translucent
+        # glass: over the photo page they tint the picture (backing-store
+        # blend), and over the native video they blend with the black
+        # host — the intended dark-glass look either way.
         for _ov in (self.pill, self._info_chip, self._toast_label):
             _ov.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
 
@@ -821,7 +828,7 @@ class MainWindow(QMainWindow):
             "QPushButton#langButton { background: rgba(255,255,255,0.08); "
             "border: 1px solid rgba(255,255,255,0.14); border-radius: 14px; "
             "padding: 4px 10px; font-size: 12px; color: #E4E4E7; } "
-            "QPushButton#langButton:hover { background: rgba(47,113,227,0.30); }")
+            "QPushButton#langButton:hover { background: rgba(59,130,246,0.32); }")
         self._lang_button.clicked.connect(self.toggle_lang)
         self._toolbar = toolbar
         self._rebuild_toolbar()
@@ -2651,17 +2658,17 @@ class MainWindow(QMainWindow):
         dlg.setMinimumWidth(360)
         # self-contained dark style (the app stylesheet has no dialog rules)
         dlg.setStyleSheet(
-            "QDialog { background: #0E0E10; }"
+            "QDialog { background: #0A0A0C; }"
             "QLabel { color: #E4E4E7; font-size: 13px; }"
-            "QLineEdit { background: #141417; color: #FFFFFF; "
+            "QLineEdit { background: rgba(255,255,255,0.07); color: #F4F4F5; "
             "border: 1px solid rgba(255,255,255,0.14); border-radius: 8px; "
-            "padding: 6px 10px; font-size: 15px; selection-background-color: #2F71E3; }"
-            "QLineEdit:focus { border: 1px solid #4D87E8; }"
+            "padding: 6px 10px; font-size: 15px; selection-background-color: #3B82F6; }"
+            "QLineEdit:focus { border: 1px solid #5E9AF4; }"
             "QPushButton { background: #1C1C21; color: #FFFFFF; "
             "border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; "
             "padding: 6px 16px; min-width: 70px; }"
             "QPushButton:hover { background: #26262D; }"
-            "QPushButton#okButton { background: #2F71E3; border: none; }"
+            "QPushButton#okButton { background: #3B82F6; border: none; }"
             "QPushButton#okButton:hover { background: #4D87E8; }"
             "QPushButton#okButton:disabled { background: #1E3A6E; color: #8FA3C7; }")
         lay = QVBoxLayout(dlg)
