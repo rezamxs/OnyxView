@@ -1915,10 +1915,17 @@ class MainWindow(QMainWindow):
     def _advance_after_failure(self):
         if self.index != self._failed_index:
             return  # user already moved on — do not override them
-        nxt = self.index + 1
-        if nxt >= len(self.playlist):
-            nxt = 0
-        if nxt in self._failed and len(self._failed) >= len(self.playlist):
+        n = len(self.playlist)
+        if n == 0 or len(self._failed) >= n:
+            return
+        # Skip files that already failed: re-opening each one again only
+        # repeats the same toast and a 700 ms wait per broken file.
+        nxt = (self.index + 1) % n
+        for _ in range(n):
+            if nxt not in self._failed:
+                break
+            nxt = (nxt + 1) % n
+        else:
             return
         self._play_index(nxt)
 
