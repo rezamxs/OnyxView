@@ -106,6 +106,7 @@ from .playlist import (
 from .thumbs import THUMB_PX, ThumbSignals, ThumbTask
 from .clicks import ButtonClick, ClickDetector
 from .logsetup import init_logging
+from .launchbatch import LaunchBatcher
 
 log = logging.getLogger("onyxview")
 
@@ -3502,6 +3503,21 @@ def _start_instance_server(holder: dict):
         return None
 
     pending_conns: list = []
+    batcher: LaunchBatcher = holder.setdefault("batcher", LaunchBatcher())
+    open_timer = QTimer(server)
+    open_timer.setSingleShot(True)
+    open_timer.setInterval(200)
+
+    def _open_pending():
+        window = holder.get("window")
+        paths = holder.pop("pending", None)
+        if window is not None and paths:
+            try:
+                window.open_paths(paths)
+            except Exception:
+                log.warning("opening forwarded files failed", exc_info=True)
+
+    open_timer.timeout.connect(_open_pending)
 
     def _finish(conn, buf):
         try:
@@ -3524,8 +3540,13 @@ def _start_instance_server(holder: dict):
             # U+0085, which are legal in Windows file names.
             data = bytes(buf).decode("utf-8", "replace")
             paths = [p for p in data.split("\n") if p.strip()]
-            if paths:
-                window.open_paths(paths)
+            # Multi-select "Open with" = one process per file: merge the
+            # siblings into one playlist (see launchbatch.py) and open it
+            # once after the burst instead of replacing it per sibling.
+            merged = batcher.add(paths, time.monotonic())
+            if merged:
+                holder["pending"] = merged
+                open_timer.start()
             window.bring_to_front()
         except Exception:
             log.warning("handling a forwarded launch failed", exc_info=True)
@@ -3583,4 +3604,8 @@ def main(argv=None) -> int:
     window = MainWindow(initial_paths=argv if argv else None)
     holder["window"] = window
     window.show()
+    # Siblings of a multi-select launch are served once the loop starts:
+    # they merge with THIS launch's files (see launchbatch.py).
+    if "batcher" in holder:
+        holder["batcher"].start(argv, time.monotonic())
     return app.exec()
