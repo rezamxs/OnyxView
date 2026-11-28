@@ -3648,4 +3648,9 @@ def main(argv=None) -> int:
     # they merge with THIS launch's files (see launchbatch.py).
     if "batcher" in holder:
         holder["batcher"].start(argv, time.monotonic())
+    # CI smoke test of the BUILT app (see selftest.py); never set normally.
+    report = os.environ.get("ONYXVIEW_SELFTEST")
+    if report:
+        from . import selftest
+        selftest.run(app, window, report)
     return app.exec()

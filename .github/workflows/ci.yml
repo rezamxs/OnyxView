@@ -47,6 +47,25 @@ jobs:
         run: |
           if (-not (Test-Path dist\OnyxView\OnyxView.exe)) { throw "dist\OnyxView\OnyxView.exe missing" }
 
+      - name: Smoke-run the built exe (self-test)
+        shell: pwsh
+        run: |
+          python tests\make_sample_media.py selftest-media
+          $report = Join-Path $PWD "selftest-report.json"
+          $env:ONYXVIEW_SELFTEST = $report
+          # The shipped platform plugin, not the offscreen one the unit tests use.
+          $env:QT_QPA_PLATFORM = "windows"
+          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media')`"" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "the built app did not finish its self-test within 90 s" }
+          if (Test-Path $report) { Get-Content $report -Raw } else { "no report written" }
+          $log = Join-Path $env:LOCALAPPDATA "OnyxView\onyxview.log"
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
+            throw "self-test of the built app failed (exit code $($p.ExitCode))"
+          }
+          "self-test passed"
+
       - name: Measure build size (unpacked + zip)
         shell: pwsh
         run: |
