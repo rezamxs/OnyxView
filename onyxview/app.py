@@ -104,6 +104,7 @@ from .playlist import (
     display_name, start_index,
 )
 from .thumbs import THUMB_PX, ThumbSignals, ThumbTask
+from .failover import AttemptGate, next_unfailed
 from .clicks import ButtonClick, ClickDetector
 from .logsetup import init_logging
 from .launchbatch import LaunchBatcher
@@ -354,6 +355,10 @@ class MainWindow(QMainWindow):
         self._last_slider_ms = 0.0  # seek slider: max 4 updates/sec (A)
         self._video_sized_index = -1  # video window-sizing guard (C1)
         self._failed_index = -1     # file a pending failure-advance is for
+        # Each play attempt gets a number: a failure is handled once per
+        # attempt, and a pending skip-ahead belongs to one attempt only.
+        self._attempts = AttemptGate()
+        self._failed_seq = -1
         self._scaled_pixmap = None  # _refit_image cache: last scaled pixmap
         self._scaled_key = None     # (source cacheKey, w, h) of the cache
         self._base_pixmap = None    # downscaled source for giant photos
@@ -499,6 +504,13 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self._image_scroll)
         self.stack.addWidget(self.audio_label)
         self.stack.addWidget(self._vlc_host)      # libVLC engine
+        # Shown when a file cannot be played, so a failed video never
+        # leaves the black libVLC / Qt surface on screen.
+        self.error_label = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
+        self.error_label.setStyleSheet(
+            "background:#0F0F12; color:#F4F4F5; font-size:16px;")
+        self.error_label.setWordWrap(True)
+        self.stack.addWidget(self.error_label)
 
         self.welcome_label = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
         self.welcome_label.setStyleSheet(
@@ -1836,6 +1848,7 @@ class MainWindow(QMainWindow):
             return
         self._flush_frame_log()
         self.index = idx
+        self._attempts.begin()
         path = self.playlist[idx]
         kind = classify(path)
         # --- (B2) reset ALL state from the previous file, before showing
@@ -1898,34 +1911,52 @@ class MainWindow(QMainWindow):
         self._update_info_chip()
 
     def _on_file_failed(self, path: Path):
-        """Corrupt file: friendly toast, auto-advance, never crash."""
-        self._failed.add(self.index)
-        self.toast(self.strings["corrupt"].format(name=path.name))
+        """A file could not be played: show an error page (never a black
+        screen), a toast, then skip to the next file that has not failed.
+
+        Handled once per play ATTEMPT (AttemptGate), not once per file: a
+        file that fails again later (the user went back to it, or loop
+        replayed it) is handled again instead of being ignored. Skipping
+        never revisits failed files, so this cannot loop."""
+        if not self._attempts.claim_failure():
+            return  # the engine reported the same failure again
+        log.warning("Could not play %s", path)
+        if 0 <= self.index < len(self.playlist):
+            self._failed.add(self.index)
+        self._show_error_page(path)
         if len(self._failed) >= len(self.playlist):
             self.toast(self.strings["allFailed"])
             self._show_welcome()
             return
-        # Advance after a short beat so the user can read the toast.
-        # Remember which file failed: if the user picks another file
-        # inside that window, the pending advance must not override
-        # their choice (P3 race).
+        self.toast(self.strings["corrupt"].format(name=path.name))
+        # Advance after a short beat so the user can read the toast. If the
+        # user picks another file (or the same one again) inside that
+        # window, the pending advance must not override their choice.
         self._failed_index = self.index
+        self._failed_seq = self._attempts.seq
         QTimer.singleShot(700, self._advance_after_failure)
 
+    def _show_error_page(self, path: Path):
+        """Stop every engine and show "can't play" instead of their
+        (black) surfaces."""
+        self._stop_vlc()
+        self._qt_stop(detach=True)
+        self._stop_movie()
+        try:
+            self.error_label.setText(
+                "\u26a0\n" + self.strings["cantPlay"].format(name=path.name))
+            self.stack.setCurrentWidget(self.error_label)
+            self.stack.show()
+            self.welcome_label.hide()
+            self._update_play_button()
+        except Exception:
+            log.debug("error page could not be shown", exc_info=True)
+
     def _advance_after_failure(self):
-        if self.index != self._failed_index:
+        if not self._attempts.is_current(self._failed_seq):
             return  # user already moved on — do not override them
-        n = len(self.playlist)
-        if n == 0 or len(self._failed) >= n:
-            return
-        # Skip files that already failed: re-opening each one again only
-        # repeats the same toast and a 700 ms wait per broken file.
-        nxt = (self.index + 1) % n
-        for _ in range(n):
-            if nxt not in self._failed:
-                break
-            nxt = (nxt + 1) % n
-        else:
+        nxt = next_unfailed(self.index, len(self.playlist), self._failed)
+        if nxt is None:
             return
         self._play_index(nxt)
 
@@ -2420,9 +2451,11 @@ class MainWindow(QMainWindow):
                 self._last_vlc_state = state
                 self._update_play_button()
             if state == _vlc.State.Error:
+                # Every failure, including a REPEAT failure of a file that
+                # failed before, goes to the error page + skip (the old
+                # "index not in _failed" guard left a black screen).
                 self._stop_vlc()
-                if self.playlist and 0 <= self.index < len(self.playlist) \
-                        and self.index not in self._failed:
+                if self.playlist and 0 <= self.index < len(self.playlist):
                     self._on_file_failed(self.playlist[self.index])
                 return
             if state == _vlc.State.Ended:
@@ -3060,12 +3093,12 @@ class MainWindow(QMainWindow):
                 self._update_play_button()
 
     def _on_player_error(self, error, error_string):
-        if self.index < 0 or not self.playlist:
+        if not self.playlist or not (0 <= self.index < len(self.playlist)):
             return
         # A decode error mid-playback is treated like a corrupt file.
-        path = self.playlist[self.index]
-        if self.index not in self._failed:
-            self._on_file_failed(path)
+        # _on_file_failed ignores repeats of the same attempt itself.
+        log.info("Qt player error %s: %s", error, error_string)
+        self._on_file_failed(self.playlist[self.index])
 
     def _on_seek_value_changed(self, value: int):
         """Knob dragged / bar clicked: the time label follows the knob."""

@@ -210,6 +210,21 @@ check(State.instances.get("QMediaPlayer") == 1 and State.instances.get("QAudioOu
 check(State.instances.get("QVideoWidget", 0) == 0, "no QVideoWidget for audio")
 check(win._player.calls[-1] == "play", "audio is playing through Qt")
 
+print("9b) a video that fails in libVLC a SECOND time never stays black")
+shown_err = []
+_orig_err = win._show_error_page
+win._show_error_page = lambda p: (shown_err.append(p.name), _orig_err(p))
+win._failed.clear()
+win._play_index(vids[0]); win._vlc_player.state = FakeState.Error; win._vlc_tick()
+check(shown_err == ["a.mp4"] and vids[0] in win._failed, "first failure -> error page, file marked failed")
+win._vlc_tick(); win._on_player_error(None, "dup")
+check(len(shown_err) == 1, "repeat signals for the same attempt are handled once")
+win._play_index(vids[0]); win._vlc_player.state = FakeState.Error; win._vlc_tick()
+check(shown_err == ["a.mp4", "a.mp4"], "SECOND failure of the same file -> error page again (was a black screen)")
+win._advance_after_failure()
+check(win.index != vids[0], "pending skip moves on to a file that has not failed")
+win._show_error_page = _orig_err; win._failed.clear()
+
 print("10) VLC unavailable -> Qt video fallback creates the video widget")
 win._video_engine = "qt"
 win._play_index(vids[0])
