@@ -45,7 +45,8 @@ Releases are built by `.github/workflows/release.yml`, not by hand:
    portable `OnyxView` folder plus `scripts\register_open_with.ps1`.
 
 Do **not** split the build into `.partNN.rar` / `.001` volumes: a GitHub
-release asset may be up to 2 GB, and the zipped app is roughly 50 MB.
+release asset may be up to 2 GB, and the zipped app is under 100 MB
+(the CI build is ~200 MB unpacked, ~83 MB zipped).
 Never commit build output (`dist/`, `build/`, archives) to the repo —
 `.gitignore` blocks it.
 
