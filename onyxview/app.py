@@ -104,6 +104,7 @@ from .playlist import (
     display_name, start_index,
 )
 from .thumbs import THUMB_PX, ThumbSignals, ThumbTask
+from .thumbindex import ThumbBook
 from .failover import AttemptGate, next_unfailed
 from .clicks import ButtonClick, ClickDetector
 from .logsetup import init_logging
@@ -541,14 +542,26 @@ class MainWindow(QMainWindow):
         self.playlist_widget.setIconSize(QSize(THUMB_PX, THUMB_PX))
         self._list_delegate = _CurrentItemDelegate(self.playlist_widget)
         self.playlist_widget.setItemDelegate(self._list_delegate)
+        # Thumbnails (E2): ThumbBook keeps the path -> row map, the LRU icon
+        # cache and the queued / failed sets (see thumbindex.py).
+        self._thumbs = ThumbBook(cache_max=600)
+        # Scrolling fires valueChanged for every pixel: queue the visible
+        # rows once the scroll settles (60 ms), not on every step.
+        self._thumb_scroll_timer = QTimer(self)
+        self._thumb_scroll_timer.setSingleShot(True)
+        self._thumb_scroll_timer.setInterval(60)
+        self._thumb_scroll_timer.timeout.connect(self._queue_visible_thumbs)
         self.playlist_widget.verticalScrollBar().valueChanged.connect(
-            lambda _v: self._queue_visible_thumbs())
-        # Thumbnail cache (E2): path -> QIcon, max 300 entries.
-        from collections import OrderedDict
-        self._thumb_cache: "OrderedDict[str, QIcon]" = OrderedDict()
-        self._thumb_queued: set[str] = set()
+            lambda _v: self._thumb_scroll_timer.start())
+        # Finished icons are applied in batches (one pass per 40 ms), not
+        # one list update per thumbnail.
+        self._thumb_apply_timer = QTimer(self)
+        self._thumb_apply_timer.setSingleShot(True)
+        self._thumb_apply_timer.setInterval(40)
+        self._thumb_apply_timer.timeout.connect(self._apply_pending_thumbs)
         self._thumb_signals = ThumbSignals()
         self._thumb_signals.loaded.connect(self._on_thumb_loaded)
+        self._thumb_signals.failed.connect(self._on_thumb_failed)
         # Private pool: setMaxThreadCount(2) on the GLOBAL pool throttled every
         # other user of it, and it could not be waited for on exit.
         self._thumb_pool = QThreadPool(self)
@@ -1732,7 +1745,14 @@ class MainWindow(QMainWindow):
         self._pl_gen = getattr(self, "_pl_gen", 0) + 1
         gen = self._pl_gen
         self.playlist_widget.clear()
-        self._thumb_queued.clear()
+        # Rows are rebuilt: forget the old row map and drop thumbnail work
+        # that has not started yet (it was for rows that may be gone).
+        self._thumbs.reset_rows()
+        try:
+            self._thumb_pool.clear()
+        except Exception:
+            log.debug("thumbnail pool clear failed", exc_info=True)
+        self._thumbs.forget_queued()
         self._pl_items = list(enumerate(self.playlist))
         self._pl_pos = 0
         self._pl_kind_label = {
@@ -1761,64 +1781,84 @@ class MainWindow(QMainWindow):
                     size = "—"
                 name = display_name(p)
                 item = QListWidgetItem(f"{name}\n{kind_label.get(kind, '')} · {size}")
-                item.setIcon(self._thumb_cache.get(str(p), _qicon(KIND_ICON.get(kind, "image"))))
+                key = str(p)
+                item.setIcon(self._thumbs.get(key) or _qicon(KIND_ICON.get(kind, "image")))
                 item.setData(Qt.ItemDataRole.UserRole, i)
                 item.setData(Qt.ItemDataRole.UserRole + 1, str(p))
                 item.setToolTip(str(p))  # full path on hover; list shows elided name
                 item.setSizeHint(QSize(0, 56))
                 self.playlist_widget.addItem(item)
+                self._thumbs.add_row(key, self.playlist_widget.count() - 1)
+            first_chunk = self._pl_pos == 0
             self._pl_pos = end
             if end < len(self._pl_items):
+                if first_chunk:
+                    # The first rows are on screen already: start their
+                    # thumbnails without waiting for the whole list.
+                    self._queue_visible_thumbs()
                 QTimer.singleShot(0, lambda: self._build_playlist_chunk(gen))
             else:
                 self._highlight_current()
                 self._queue_visible_thumbs()
         except Exception:
-            pass
+            log.warning("playlist view build failed", exc_info=True)
 
     def _queue_visible_thumbs(self):
         """Queue thumbnails only for visible rows (+5 neighbours, E2).
-        Runs on the worker pool; the UI thread only sets the icon when
-        a task finishes."""
+        Work still waiting for a worker from an earlier scroll position is
+        dropped first, so a fast scroll through thousands of photos does not
+        decode every row it passed. The UI thread only sets icons."""
         try:
             if not self.playlist:
                 return
-            vp = self.playlist_widget.viewport()
-            first = self.playlist_widget.indexAt(vp.rect().topLeft()).row()
-            last = self.playlist_widget.indexAt(vp.rect().bottomLeft()).row()
+            pl = self.playlist_widget
+            count = pl.count()
+            if count == 0:
+                return
+            vp = pl.viewport()
+            first = pl.indexAt(vp.rect().topLeft()).row()
+            last = pl.indexAt(vp.rect().bottomLeft()).row()
             if first < 0:
                 first = 0
             if last < 0:
-                last = min(9, len(self.playlist) - 1)
-            for row in range(max(0, first - 5), min(len(self.playlist), last + 6)):
+                last = min(first + 15, count - 1)
+            self._thumb_pool.clear()        # stale, not-yet-started tasks
+            self._thumbs.forget_queued()
+            wanted = []
+            for row in range(max(0, first - 5), min(count, len(self.playlist), last + 6)):
                 p = self.playlist[row]
-                kind = classify(p)
-                if kind not in (KIND_IMAGE, KIND_ANIMATED):
-                    continue
-                key = str(p)
-                if key in self._thumb_cache or key in self._thumb_queued:
-                    continue
-                self._thumb_queued.add(key)
+                if classify(p) in (KIND_IMAGE, KIND_ANIMATED):
+                    wanted.append(str(p))
+            for key in self._thumbs.to_queue(wanted):
                 self._thumb_pool.start(ThumbTask(key, self._thumb_signals))
         except Exception:
-            pass
+            log.debug("thumbnail queueing failed", exc_info=True)
 
     def _on_thumb_loaded(self, path: str, image: QImage):
         # The worker emits a QImage; the QPixmap/QIcon conversion happens
         # HERE on the GUI thread (QPixmap is not thread-safe to create).
         try:
-            icon = QIcon(QPixmap.fromImage(image))
-            self._thumb_cache[path] = icon
-            if len(self._thumb_cache) > 300:
-                self._thumb_cache.popitem(last=False)
-            self._thumb_queued.discard(path)
-            for row in range(self.playlist_widget.count()):
-                item = self.playlist_widget.item(row)
+            self._thumbs.loaded(path, QIcon(QPixmap.fromImage(image)))
+            if not self._thumb_apply_timer.isActive():
+                self._thumb_apply_timer.start()
+        except Exception:
+            log.debug("thumbnail %s could not be stored", path, exc_info=True)
+
+    def _on_thumb_failed(self, path: str):
+        self._thumbs.load_failed(path)   # keeps its kind icon, never retried
+
+    def _apply_pending_thumbs(self):
+        """Set every icon finished since the last pass: O(1) row lookup
+        through the path -> row map, instead of scanning the whole list
+        once per thumbnail."""
+        pl = self.playlist_widget
+        for row, path, icon in self._thumbs.take_pending():
+            try:
+                item = pl.item(row)
                 if item is not None and item.data(Qt.ItemDataRole.UserRole + 1) == path:
                     item.setIcon(icon)
-                    break
-        except Exception:
-            pass
+            except Exception:
+                log.debug("thumbnail row %s could not be updated", row, exc_info=True)
 
     def _highlight_current(self):
         # SingleSelection: setCurrentRow() selects that row and deselects the

@@ -14,8 +14,12 @@ need a decoder run per file — they keep their kind icon.
 """
 from __future__ import annotations
 
+import logging
+
 from PySide6.QtCore import QObject, QRunnable, Qt, Signal
 from PySide6.QtGui import QImage, QImageReader
+
+log = logging.getLogger("onyxview")
 
 THUMB_PX = 48
 
@@ -24,6 +28,7 @@ class ThumbSignals(QObject):
     """Emitted on the UI thread when a thumbnail is ready."""
 
     loaded = Signal(str, QImage)  # path, image (converted to QIcon on the GUI thread)
+    failed = Signal(str)          # path that could not be decoded (not retried)
 
 
 class ThumbTask(QRunnable):
@@ -49,7 +54,13 @@ class ThumbTask(QRunnable):
                     THUMB_PX, THUMB_PX, Qt.AspectRatioMode.KeepAspectRatio))
             img = reader.read()
             if img.isNull():
+                log.debug("no thumbnail for %s: %s", self.path, reader.errorString())
+                self.signals.failed.emit(self.path)
                 return
             self.signals.loaded.emit(self.path, img)
         except Exception:
-            pass
+            log.debug("thumbnail task failed for %s", self.path, exc_info=True)
+            try:
+                self.signals.failed.emit(self.path)
+            except Exception:
+                pass   # signals object already gone (app shutting down)
