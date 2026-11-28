@@ -3,6 +3,7 @@
 # Usage (run from the OnyxView folder, or pass -ExePath):
 #   powershell -ExecutionPolicy Bypass -File scripts\register_open_with.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\register_open_with.ps1 -Unregister
+# Works both from a source checkout and from the extracted release zip.
 param(
     [string]$ExePath = "",
     [switch]$Unregister
@@ -11,7 +12,13 @@ param(
 $ErrorActionPreference = "Stop"
 
 if (-not $ExePath) {
+    # Source checkout: dist\OnyxView\OnyxView.exe. Release zip: the script
+    # sits in OnyxView\scripts\, next to ..\OnyxView.exe.
     $ExePath = Join-Path $PSScriptRoot "..\dist\OnyxView\OnyxView.exe"
+    $releaseExe = Join-Path $PSScriptRoot "..\OnyxView.exe"
+    if (-not (Test-Path $ExePath) -and (Test-Path $releaseExe)) {
+        $ExePath = $releaseExe
+    }
 }
 $ExePath = [System.IO.Path]::GetFullPath($ExePath)
 
