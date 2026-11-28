@@ -6,30 +6,46 @@ runs PyInstaller with `OnyxView.spec` and leaves the app at
 `--clean` so PyInstaller reuses its cache. `run.bat` runs from source with
 no build at all.
 
-## Making the build smaller / smaller exe notes
+## Build size
 
 PySide6 modules OnyxView really imports: QtCore, QtGui, QtWidgets,
-QtNetwork, QtSvg, and QtMultimedia + QtMultimediaWidgets (audio files and
-the fallback video engine).
+QtNetwork (local single-instance socket only), QtSvg, and QtMultimedia +
+QtMultimediaWidgets (audio files and the fallback video engine).
+
+`OnyxView.spec` trims what the PyInstaller hooks collect but the app never
+uses (measured on CI, PySide6 6.12 / Python 3.11):
+
+| | Unpacked | Zip |
+|---|---|---|
+| Before trimming | 198.3 MB (300 files) | 79.5 MB |
+| After trimming | 120.8 MB (144 files) | 48.2 MB |
+
+Dropped: Qt Quick / QML / OpenGL / virtual keyboard (only pulled in by the
+virtual-keyboard input plugin), `opengl32sw.dll`, Qt translations, Qt PDF
+and the icns/tga/wbmp/pdf image plugins, the direct2d/minimal platform
+plugins, TUIO/network-information/TLS plugins, Qt's own OpenSSL DLLs,
+Python's `ssl`/`_hashlib`, and `pillow-avif-plugin` (Pillow >= 11.2 reads
+AVIF itself). Each removal was checked against the PE import tables of
+the built DLLs. Every CI run (and the release workflow) starts the built
+exe with `ONYXVIEW_SELFTEST` (see `onyxview/selftest.py`), which fails the
+build if any supported image format, the SVG icons, HEIF/AVIF or the Qt
+Multimedia backend stopped working. The CI log and job summary print the
+unpacked and zip size plus the largest files.
+
+Notes:
 
 1. Ship the **one-folder** build (zip the `dist\OnyxView` folder). A
-   one-file exe unpacks ~100+ MB to a temp folder on EVERY launch —
-   seconds of start-up time for no benefit.
-2. Icons are read from `<bundle>/onyxview/icons`; the spec already adds
-   them as data (`onyxview/icons;onyxview/icons`).
-3. Qt modules the app never imports can be excluded, e.g.
-   `--exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick`
-   `--exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtPdf`
-   (add them to `excludes` in `OnyxView.spec` and re-test).
-4. After a build you can delete (then re-test) `opengl32sw.dll` (~20 MB
-   software OpenGL), `Qt6Pdf.dll` and the `translations` folder.
-5. HEIC/AVIF support (pillow-heif / pillow-avif-plugin) pulls in libheif
-   and codec DLLs — the app degrades gracefully without them: build in a
-   venv without those two packages for a smaller installer.
-6. libVLC is NOT bundled by PyInstaller. Either require VLC on the user's
-   PC, or ship `libvlc.dll`, `libvlccore.dll` and a trimmed `plugins`
-   folder (LGPL) next to the exe. Without libVLC the app falls back to
-   Qt Multimedia (no ratio menu).
+   one-file exe unpacks everything to a temp folder on EVERY launch.
+2. UPX stays off: it trips antivirus heuristics and slows loading of the
+   big Qt DLLs.
+3. The biggest remaining files are `libx265` (needed by libheif, which
+   pillow-heif uses for HEIC) and Qt Multimedia's FFmpeg DLLs (audio
+   formats such as opus/ogg/amr that Windows Media Foundation can't play).
+   Building in a venv without pillow-heif saves ~27 MB unpacked but loses HEIC.
+4. libVLC is NOT bundled. Either require VLC on the user's PC, or ship
+   `libvlc.dll`, `libvlccore.dll` and a trimmed `plugins` folder (LGPL)
+   next to the exe. Without libVLC the app falls back to Qt Multimedia
+   (no ratio menu).
 
 ## Release (one file, built by CI)
 
@@ -46,7 +62,7 @@ Releases are built by `.github/workflows/release.yml`, not by hand:
 
 Do **not** split the build into `.partNN.rar` / `.001` volumes: a GitHub
 release asset may be up to 2 GB, and the zipped app is under 100 MB
-(the CI build is ~200 MB unpacked, ~83 MB zipped).
+(the CI build is ~121 MB unpacked, ~48 MB zipped).
 Never commit build output (`dist/`, `build/`, archives) to the repo —
 `.gitignore` blocks it.
 
