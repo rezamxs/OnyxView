@@ -46,7 +46,46 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path dist\OnyxView\OnyxView.exe)) { throw "dist\OnyxView\OnyxView.exe missing" }
-          "{0:N1} MB" -f ((Get-ChildItem dist\OnyxView -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+
+      - name: Smoke-run the built exe (self-test)
+        shell: pwsh
+        run: |
+          python tests\make_sample_media.py selftest-media
+          $report = Join-Path $PWD "selftest-report.json"
+          $env:ONYXVIEW_SELFTEST = $report
+          # The shipped platform plugin, not the offscreen one the unit tests use.
+          $env:QT_QPA_PLATFORM = "windows"
+          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media')`"" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "the built app did not finish its self-test within 90 s" }
+          if (Test-Path $report) { Get-Content $report -Raw } else { "no report written" }
+          $log = Join-Path $env:LOCALAPPDATA "OnyxView\onyxview.log"
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
+            throw "self-test of the built app failed (exit code $($p.ExitCode))"
+          }
+          "self-test passed"
+
+      - name: Measure build size (unpacked + zip)
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem dist\OnyxView -Recurse -File
+          $unpacked = ($files | Measure-Object Length -Sum).Sum / 1MB
+          Compress-Archive -Path dist\OnyxView -DestinationPath size-check.zip -CompressionLevel Optimal -Force
+          $zip = (Get-Item size-check.zip).Length / 1MB
+          $line = "Build size: unpacked {0:N1} MB ({1} files), zip {2:N1} MB" -f $unpacked, $files.Count, $zip
+          $line
+          "### $line" >> $env:GITHUB_STEP_SUMMARY
+          "Largest files:"
+          $files | Sort-Object Length -Descending | Select-Object -First 30 |
+            ForEach-Object { "{0,8:N2} MB  {1}" -f ($_.Length / 1MB), $_.FullName.Substring((Resolve-Path dist\OnyxView).Path.Length + 1) }
+          "Largest folders (top level of _internal):"
+          if (Test-Path dist\OnyxView\_internal) {
+            Get-ChildItem dist\OnyxView\_internal -Directory | ForEach-Object {
+              [pscustomobject]@{ MB = [math]::Round(((Get-ChildItem $_.FullName -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 2); Dir = $_.Name }
+            } | Sort-Object MB -Descending | Select-Object -First 15 | Format-Table -AutoSize | Out-String -Width 200
+          }
+          Remove-Item size-check.zip
 
       - name: Upload build
         uses: actions/upload-artifact@v4

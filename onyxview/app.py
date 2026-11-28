@@ -65,13 +65,16 @@ def _load_vlc():
             import vlc as mod  # type: ignore
             _vlc = mod
         except Exception:
+            # No VLC on this PC (or a 32-bit one): the Qt engine is used.
+            logging.getLogger("onyxview").info(
+                "libVLC not available, using Qt Multimedia", exc_info=True)
             _vlc = None
     return _vlc
 
 
 def _ensure_pil_plugins():
-    """Register the HEIC/HEIF/AVIF Pillow plugins on first use (importing
-    pillow_heif/pillow_avif loads libheif: slow, RAM-hungry, and it used to
+    """Register the HEIC/HEIF (and, on an old Pillow, AVIF) Pillow plugins
+    on first use (importing pillow_heif loads libheif: slow, RAM-hungry, and it used to
     run at every launch even if no such file was ever opened)."""
     global _pil_plugins_done
     if _pil_plugins_done:
@@ -81,11 +84,19 @@ def _ensure_pil_plugins():
         import pillow_heif  # type: ignore
         pillow_heif.register_heif_opener()
     except Exception:
-        pass
+        log_ignored()
+    # Pillow >= 11.2 reads AVIF itself (the built app ships only that);
+    # the old pillow-avif-plugin is only tried for an older Pillow.
     try:
-        import pillow_avif  # type: ignore  # noqa: F401
+        from PIL import features
+        has_avif = bool(features.check("avif"))
     except Exception:
-        pass
+        has_avif = False
+    if not has_avif:
+        try:
+            import pillow_avif  # type: ignore  # noqa: F401
+        except Exception:
+            log_ignored()
 
 from .i18n import get_strings, to_persian_digits
 from ._env import choose_video_engine
@@ -104,8 +115,10 @@ from .playlist import (
     display_name, start_index,
 )
 from .thumbs import THUMB_PX, ThumbSignals, ThumbTask
+from .thumbindex import ThumbBook
+from .failover import AttemptGate, next_unfailed
 from .clicks import ButtonClick, ClickDetector
-from .logsetup import init_logging
+from .logsetup import init_logging, log_ignored
 from .launchbatch import LaunchBatcher
 
 log = logging.getLogger("onyxview")
@@ -313,7 +326,7 @@ class MainWindow(QMainWindow):
             if saved_lang in ("en", "fa"):
                 self.lang = saved_lang
         except Exception:
-            pass
+            log_ignored()
         self.strings = get_strings(self.lang)
 
         self.playlist: list[Path] = []
@@ -354,6 +367,10 @@ class MainWindow(QMainWindow):
         self._last_slider_ms = 0.0  # seek slider: max 4 updates/sec (A)
         self._video_sized_index = -1  # video window-sizing guard (C1)
         self._failed_index = -1     # file a pending failure-advance is for
+        # Each play attempt gets a number: a failure is handled once per
+        # attempt, and a pending skip-ahead belongs to one attempt only.
+        self._attempts = AttemptGate()
+        self._failed_seq = -1
         self._scaled_pixmap = None  # _refit_image cache: last scaled pixmap
         self._scaled_key = None     # (source cacheKey, w, h) of the cache
         self._base_pixmap = None    # downscaled source for giant photos
@@ -499,6 +516,13 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self._image_scroll)
         self.stack.addWidget(self.audio_label)
         self.stack.addWidget(self._vlc_host)      # libVLC engine
+        # Shown when a file cannot be played, so a failed video never
+        # leaves the black libVLC / Qt surface on screen.
+        self.error_label = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
+        self.error_label.setStyleSheet(
+            "background:#0F0F12; color:#F4F4F5; font-size:16px;")
+        self.error_label.setWordWrap(True)
+        self.stack.addWidget(self.error_label)
 
         self.welcome_label = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
         self.welcome_label.setStyleSheet(
@@ -529,14 +553,26 @@ class MainWindow(QMainWindow):
         self.playlist_widget.setIconSize(QSize(THUMB_PX, THUMB_PX))
         self._list_delegate = _CurrentItemDelegate(self.playlist_widget)
         self.playlist_widget.setItemDelegate(self._list_delegate)
+        # Thumbnails (E2): ThumbBook keeps the path -> row map, the LRU icon
+        # cache and the queued / failed sets (see thumbindex.py).
+        self._thumbs = ThumbBook(cache_max=600)
+        # Scrolling fires valueChanged for every pixel: queue the visible
+        # rows once the scroll settles (60 ms), not on every step.
+        self._thumb_scroll_timer = QTimer(self)
+        self._thumb_scroll_timer.setSingleShot(True)
+        self._thumb_scroll_timer.setInterval(60)
+        self._thumb_scroll_timer.timeout.connect(self._queue_visible_thumbs)
         self.playlist_widget.verticalScrollBar().valueChanged.connect(
-            lambda _v: self._queue_visible_thumbs())
-        # Thumbnail cache (E2): path -> QIcon, max 300 entries.
-        from collections import OrderedDict
-        self._thumb_cache: "OrderedDict[str, QIcon]" = OrderedDict()
-        self._thumb_queued: set[str] = set()
+            lambda _v: self._thumb_scroll_timer.start())
+        # Finished icons are applied in batches (one pass per 40 ms), not
+        # one list update per thumbnail.
+        self._thumb_apply_timer = QTimer(self)
+        self._thumb_apply_timer.setSingleShot(True)
+        self._thumb_apply_timer.setInterval(40)
+        self._thumb_apply_timer.timeout.connect(self._apply_pending_thumbs)
         self._thumb_signals = ThumbSignals()
         self._thumb_signals.loaded.connect(self._on_thumb_loaded)
+        self._thumb_signals.failed.connect(self._on_thumb_failed)
         # Private pool: setMaxThreadCount(2) on the GLOBAL pool throttled every
         # other user of it, and it could not be waited for on exit.
         self._thumb_pool = QThreadPool(self)
@@ -852,7 +888,7 @@ class MainWindow(QMainWindow):
             try:
                 _w.setMouseTracking(True)
             except Exception:
-                pass
+                log_ignored()
 
         # --- shortcuts ---
         for seq, fn in (
@@ -892,7 +928,7 @@ class MainWindow(QMainWindow):
                 self._hb_timer.timeout.connect(self._on_heartbeat)
                 self._hb_timer.start()
         except Exception:
-            pass
+            log_ignored()
 
     def _wire_qt_sink(self):
         """Frame-arrival log on the Qt video sink (env-gated; Qt engine only)."""
@@ -902,7 +938,7 @@ class MainWindow(QMainWindow):
                 if sink is not None:
                     sink.videoFrameChanged.connect(self._on_video_frame)
         except Exception:
-            pass
+            log_ignored()
 
     def _on_video_frame(self, frame):
         if self._frame_log is not None:
@@ -921,7 +957,7 @@ class MainWindow(QMainWindow):
             try:
                 self._hb_log.write_csv(self._hb_log_path)
             except Exception:
-                pass
+                log_ignored()
 
     def _flush_frame_log(self):
         """Write the frame log + summary next to it (on file change/close)."""
@@ -938,7 +974,7 @@ class MainWindow(QMainWindow):
             summary_path.resolve().write_text(
                 json.dumps(summary, indent=2), encoding="utf-8")
         except Exception:
-            pass
+            log_ignored()
         self._frame_log = FrameLog()
 
 
@@ -991,7 +1027,7 @@ class MainWindow(QMainWindow):
                 self._toast_label.move((cw - tw) // 2, 14)
                 self._toast_label.raise_()
         except Exception:
-            pass
+            log_ignored()
 
     def eventFilter(self, obj, event):
         # NOTE: this filter is installed during _build_ui, so early events
@@ -1067,13 +1103,13 @@ class MainWindow(QMainWindow):
                         self._seek_bubble.move(max(0, bx), pos.y() - self._seek_bubble.height() - 4)
                         self._seek_bubble.show()
                 except Exception:
-                    pass
+                    log_ignored()
                 return False
             if event.type() == QEvent.Type.HoverLeave:
                 try:
                     self._seek_bubble.hide()
                 except Exception:
-                    pass
+                    log_ignored()
                 return False
         # Sidebar resized -> re-elide the panel title (D3).
         sidebar = getattr(self, "_sidebar", None)
@@ -1223,7 +1259,7 @@ class MainWindow(QMainWindow):
                 text = to_persian_digits(text)
             self._zoom_label.setText(text)
         except Exception:
-            pass
+            log_ignored()
 
     def _center_scroll(self):
         try:
@@ -1232,7 +1268,7 @@ class MainWindow(QMainWindow):
             sb_h.setValue((sb_h.maximum() + sb_h.minimum()) // 2)
             sb_v.setValue((sb_v.maximum() + sb_v.minimum()) // 2)
         except Exception:
-            pass
+            log_ignored()
 
     def _update_controls_for_kind(self, kind: str):
         """Show only the controls the current file kind gets (section B1).
@@ -1285,7 +1321,7 @@ class MainWindow(QMainWindow):
         try:
             self.act_playlist.setChecked(visible)
         except Exception:
-            pass
+            log_ignored()
         if visible:
             self._elide_sidebar_title()
             # Restore a sane narrow width instead of the splitter's memory.
@@ -1293,7 +1329,7 @@ class MainWindow(QMainWindow):
                 total = self._splitter.width()
                 self._splitter.setSizes([max(300, total - 220), 220])
             except Exception:
-                pass
+                log_ignored()
 
     # --- window sizing (section C) -----------------------------------------
     def _screen_avail(self):
@@ -1342,9 +1378,9 @@ class MainWindow(QMainWindow):
                         target.left(), avail.right() - target.width())))
                 self.move(target.topLeft())
             except Exception:
-                pass
+                log_ignored()
         except Exception:
-            pass
+            log_ignored()
 
     def _checker_pixmap(self):
         """Very subtle checkerboard for transparent PNGs (section C3)."""
@@ -1375,7 +1411,7 @@ class MainWindow(QMainWindow):
                 self.image_label.setAutoFillBackground(False)
                 self._checker_on = False
         except Exception:
-            pass
+            log_ignored()
 
     def _fit_source(self):
         """The pixmap _refit_image scales FROM. A photo larger than 4096px
@@ -1453,7 +1489,7 @@ class MainWindow(QMainWindow):
             self.image_label.setPixmap(disp)
             self.image_label.setFixedSize(disp.size())
         except Exception:
-            pass
+            log_ignored()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1529,7 +1565,7 @@ class MainWindow(QMainWindow):
             finally:
                 self.speed_combo.blockSignals(False)
         except Exception:
-            pass
+            log_ignored()
         self.welcome_label.setText(s["welcome"])
         self._refresh_time_label()
         self._elide_sidebar_title()
@@ -1542,7 +1578,7 @@ class MainWindow(QMainWindow):
                 self.setWindowTitle(f"{name} — {self.strings['appName']}")
                 return
         except Exception:
-            pass
+            log_ignored()
         self.setWindowTitle(self.strings["appName"])
 
     def _apply_dark_titlebar(self):
@@ -1558,7 +1594,7 @@ class MainWindow(QMainWindow):
             ctypes.windll.dwmapi.DwmSetWindowAttribute(
                 hwnd, 20, byref(value), sizeof(value))  # DWMWA_USE_IMMERSIVE_DARK_MODE
         except Exception:
-            pass
+            log_ignored()
 
     def _rebuild_toolbar(self):
         """Re-order the toolbar for the current language (D2).
@@ -1612,7 +1648,7 @@ class MainWindow(QMainWindow):
             self._sidebar_title.setText(
                 fm.elidedText(title, Qt.TextElideMode.ElideRight, avail))
         except Exception:
-            pass
+            log_ignored()
 
     def toggle_lang(self):
         self.lang = "en" if self.lang == "fa" else "fa"
@@ -1645,7 +1681,7 @@ class MainWindow(QMainWindow):
             try:
                 self._media_set_rate(speed)
             except Exception:
-                pass
+                log_ignored()
         # Auto-hide controls (user request 2026-11-16): on by default.
         # Forced back ON on launch (user request 2026-11-21, images 3/4):
         # a stored "off" from the old INSTANT-hide behaviour must not
@@ -1720,7 +1756,14 @@ class MainWindow(QMainWindow):
         self._pl_gen = getattr(self, "_pl_gen", 0) + 1
         gen = self._pl_gen
         self.playlist_widget.clear()
-        self._thumb_queued.clear()
+        # Rows are rebuilt: forget the old row map and drop thumbnail work
+        # that has not started yet (it was for rows that may be gone).
+        self._thumbs.reset_rows()
+        try:
+            self._thumb_pool.clear()
+        except Exception:
+            log.debug("thumbnail pool clear failed", exc_info=True)
+        self._thumbs.forget_queued()
         self._pl_items = list(enumerate(self.playlist))
         self._pl_pos = 0
         self._pl_kind_label = {
@@ -1749,64 +1792,84 @@ class MainWindow(QMainWindow):
                     size = "—"
                 name = display_name(p)
                 item = QListWidgetItem(f"{name}\n{kind_label.get(kind, '')} · {size}")
-                item.setIcon(self._thumb_cache.get(str(p), _qicon(KIND_ICON.get(kind, "image"))))
+                key = str(p)
+                item.setIcon(self._thumbs.get(key) or _qicon(KIND_ICON.get(kind, "image")))
                 item.setData(Qt.ItemDataRole.UserRole, i)
                 item.setData(Qt.ItemDataRole.UserRole + 1, str(p))
                 item.setToolTip(str(p))  # full path on hover; list shows elided name
                 item.setSizeHint(QSize(0, 56))
                 self.playlist_widget.addItem(item)
+                self._thumbs.add_row(key, self.playlist_widget.count() - 1)
+            first_chunk = self._pl_pos == 0
             self._pl_pos = end
             if end < len(self._pl_items):
+                if first_chunk:
+                    # The first rows are on screen already: start their
+                    # thumbnails without waiting for the whole list.
+                    self._queue_visible_thumbs()
                 QTimer.singleShot(0, lambda: self._build_playlist_chunk(gen))
             else:
                 self._highlight_current()
                 self._queue_visible_thumbs()
         except Exception:
-            pass
+            log.warning("playlist view build failed", exc_info=True)
 
     def _queue_visible_thumbs(self):
         """Queue thumbnails only for visible rows (+5 neighbours, E2).
-        Runs on the worker pool; the UI thread only sets the icon when
-        a task finishes."""
+        Work still waiting for a worker from an earlier scroll position is
+        dropped first, so a fast scroll through thousands of photos does not
+        decode every row it passed. The UI thread only sets icons."""
         try:
             if not self.playlist:
                 return
-            vp = self.playlist_widget.viewport()
-            first = self.playlist_widget.indexAt(vp.rect().topLeft()).row()
-            last = self.playlist_widget.indexAt(vp.rect().bottomLeft()).row()
+            pl = self.playlist_widget
+            count = pl.count()
+            if count == 0:
+                return
+            vp = pl.viewport()
+            first = pl.indexAt(vp.rect().topLeft()).row()
+            last = pl.indexAt(vp.rect().bottomLeft()).row()
             if first < 0:
                 first = 0
             if last < 0:
-                last = min(9, len(self.playlist) - 1)
-            for row in range(max(0, first - 5), min(len(self.playlist), last + 6)):
+                last = min(first + 15, count - 1)
+            self._thumb_pool.clear()        # stale, not-yet-started tasks
+            self._thumbs.forget_queued()
+            wanted = []
+            for row in range(max(0, first - 5), min(count, len(self.playlist), last + 6)):
                 p = self.playlist[row]
-                kind = classify(p)
-                if kind not in (KIND_IMAGE, KIND_ANIMATED):
-                    continue
-                key = str(p)
-                if key in self._thumb_cache or key in self._thumb_queued:
-                    continue
-                self._thumb_queued.add(key)
+                if classify(p) in (KIND_IMAGE, KIND_ANIMATED):
+                    wanted.append(str(p))
+            for key in self._thumbs.to_queue(wanted):
                 self._thumb_pool.start(ThumbTask(key, self._thumb_signals))
         except Exception:
-            pass
+            log.debug("thumbnail queueing failed", exc_info=True)
 
     def _on_thumb_loaded(self, path: str, image: QImage):
         # The worker emits a QImage; the QPixmap/QIcon conversion happens
         # HERE on the GUI thread (QPixmap is not thread-safe to create).
         try:
-            icon = QIcon(QPixmap.fromImage(image))
-            self._thumb_cache[path] = icon
-            if len(self._thumb_cache) > 300:
-                self._thumb_cache.popitem(last=False)
-            self._thumb_queued.discard(path)
-            for row in range(self.playlist_widget.count()):
-                item = self.playlist_widget.item(row)
+            self._thumbs.loaded(path, QIcon(QPixmap.fromImage(image)))
+            if not self._thumb_apply_timer.isActive():
+                self._thumb_apply_timer.start()
+        except Exception:
+            log.debug("thumbnail %s could not be stored", path, exc_info=True)
+
+    def _on_thumb_failed(self, path: str):
+        self._thumbs.load_failed(path)   # keeps its kind icon, never retried
+
+    def _apply_pending_thumbs(self):
+        """Set every icon finished since the last pass: O(1) row lookup
+        through the path -> row map, instead of scanning the whole list
+        once per thumbnail."""
+        pl = self.playlist_widget
+        for row, path, icon in self._thumbs.take_pending():
+            try:
+                item = pl.item(row)
                 if item is not None and item.data(Qt.ItemDataRole.UserRole + 1) == path:
                     item.setIcon(icon)
-                    break
-        except Exception:
-            pass
+            except Exception:
+                log.debug("thumbnail row %s could not be updated", row, exc_info=True)
 
     def _highlight_current(self):
         # SingleSelection: setCurrentRow() selects that row and deselects the
@@ -1821,7 +1884,7 @@ class MainWindow(QMainWindow):
             self._list_delegate.current_row = self.index
             self.playlist_widget.viewport().update()
         except Exception:
-            pass
+            log_ignored()
 
     def _on_playlist_clicked(self, item):
         idx = item.data(Qt.ItemDataRole.UserRole)
@@ -1836,6 +1899,7 @@ class MainWindow(QMainWindow):
             return
         self._flush_frame_log()
         self.index = idx
+        self._attempts.begin()
         path = self.playlist[idx]
         kind = classify(path)
         # --- (B2) reset ALL state from the previous file, before showing
@@ -1868,12 +1932,12 @@ class MainWindow(QMainWindow):
                 finally:
                     self.speed_combo.blockSignals(False)
         except Exception:
-            pass
+            log_ignored()
         try:
             self.seek_slider.setRange(0, 0)
             self.seek_slider.setValue(0)
         except Exception:
-            pass
+            log_ignored()
         self._last_time_sec = -1
         self._last_slider_ms = 0.0
         self._refresh_time_label()
@@ -1898,34 +1962,52 @@ class MainWindow(QMainWindow):
         self._update_info_chip()
 
     def _on_file_failed(self, path: Path):
-        """Corrupt file: friendly toast, auto-advance, never crash."""
-        self._failed.add(self.index)
-        self.toast(self.strings["corrupt"].format(name=path.name))
+        """A file could not be played: show an error page (never a black
+        screen), a toast, then skip to the next file that has not failed.
+
+        Handled once per play ATTEMPT (AttemptGate), not once per file: a
+        file that fails again later (the user went back to it, or loop
+        replayed it) is handled again instead of being ignored. Skipping
+        never revisits failed files, so this cannot loop."""
+        if not self._attempts.claim_failure():
+            return  # the engine reported the same failure again
+        log.warning("Could not play %s", path)
+        if 0 <= self.index < len(self.playlist):
+            self._failed.add(self.index)
+        self._show_error_page(path)
         if len(self._failed) >= len(self.playlist):
             self.toast(self.strings["allFailed"])
             self._show_welcome()
             return
-        # Advance after a short beat so the user can read the toast.
-        # Remember which file failed: if the user picks another file
-        # inside that window, the pending advance must not override
-        # their choice (P3 race).
+        self.toast(self.strings["corrupt"].format(name=path.name))
+        # Advance after a short beat so the user can read the toast. If the
+        # user picks another file (or the same one again) inside that
+        # window, the pending advance must not override their choice.
         self._failed_index = self.index
+        self._failed_seq = self._attempts.seq
         QTimer.singleShot(700, self._advance_after_failure)
 
+    def _show_error_page(self, path: Path):
+        """Stop every engine and show "can't play" instead of their
+        (black) surfaces."""
+        self._stop_vlc()
+        self._qt_stop(detach=True)
+        self._stop_movie()
+        try:
+            self.error_label.setText(
+                "\u26a0\n" + self.strings["cantPlay"].format(name=path.name))
+            self.stack.setCurrentWidget(self.error_label)
+            self.stack.show()
+            self.welcome_label.hide()
+            self._update_play_button()
+        except Exception:
+            log.debug("error page could not be shown", exc_info=True)
+
     def _advance_after_failure(self):
-        if self.index != self._failed_index:
+        if not self._attempts.is_current(self._failed_seq):
             return  # user already moved on — do not override them
-        n = len(self.playlist)
-        if n == 0 or len(self._failed) >= n:
-            return
-        # Skip files that already failed: re-opening each one again only
-        # repeats the same toast and a 700 ms wait per broken file.
-        nxt = (self.index + 1) % n
-        for _ in range(n):
-            if nxt not in self._failed:
-                break
-            nxt = (nxt + 1) % n
-        else:
+        nxt = next_unfailed(self.index, len(self.playlist), self._failed)
+        if nxt is None:
             return
         self._play_index(nxt)
 
@@ -1980,7 +2062,7 @@ class MainWindow(QMainWindow):
                 media_h = int(avail.height() * 0.90) if avail is not None else 900
                 self._resize_window_to_media(media_w, media_h)
             except Exception:
-                pass
+                log_ignored()
         else:
             self._tall_mode = False
             w, h = _fit_size(pix.width(), pix.height(), self._screen_avail())
@@ -2014,7 +2096,7 @@ class MainWindow(QMainWindow):
                 try:
                     im.close()
                 except Exception:
-                    pass
+                    log_ignored()
             pix = self._load_pixmap(path)
             if pix is None or pix.isNull():
                 raise ValueError(f"unreadable animation: {path}")
@@ -2091,7 +2173,7 @@ class MainWindow(QMainWindow):
                 try:
                     self._anim_timer.stop()
                 except Exception:
-                    pass
+                    log_ignored()
 
     def _advance_anim_frame(self):
         if self._anim_im is None or self._anim_n <= 1:
@@ -2123,7 +2205,7 @@ class MainWindow(QMainWindow):
                 if img is not None and not img.isNull():
                     return QPixmap.fromImage(img)
         except Exception:
-            pass
+            log_ignored()
         # 2) Pillow fallback (heic/heif/avif/webp and anything Qt misses).
         try:
             _ensure_pil_plugins()
@@ -2147,12 +2229,12 @@ class MainWindow(QMainWindow):
         try:
             self._anim_timer.stop()
         except Exception:
-            pass
+            log_ignored()
         if self._anim_im is not None:
             try:
                 self._anim_im.close()
             except Exception:
-                pass
+                log_ignored()
             self._anim_im = None
         self._anim_n = 0
         self._anim_index = 0
@@ -2172,7 +2254,7 @@ class MainWindow(QMainWindow):
             if not self._is_fullscreen:
                 self._toolbar.show()
         except Exception:
-            pass
+            log_ignored()
 
     # --- Qt Multimedia, created on first use -----------------------------------
     @property
@@ -2207,7 +2289,7 @@ class MainWindow(QMainWindow):
             audio.setVolume(self.vol_slider.value() / 100.0)
             audio.setMuted(bool(self._muted))
         except Exception:
-            pass
+            log_ignored()
         self._wire_qt_sink()
 
     def _ensure_qt_video(self):
@@ -2225,7 +2307,7 @@ class MainWindow(QMainWindow):
         try:
             vw.setMouseTracking(True)
         except Exception:
-            pass
+            log_ignored()
         self.video_widget = vw
         self.stack.addWidget(vw)
         self._player.setVideoOutput(vw)
@@ -2240,7 +2322,7 @@ class MainWindow(QMainWindow):
             if detach:
                 p.setSource(QUrl())  # detach any previous media
         except Exception:
-            pass
+            log_ignored()
 
     def _release_image_memory(self):
         """Drop the decoded photo when leaving the image view: a 50 MP photo
@@ -2254,7 +2336,7 @@ class MainWindow(QMainWindow):
         try:
             self.image_label.clear()
         except Exception:
-            pass
+            log_ignored()
 
     @staticmethod
     def _new_vlc_instance():
@@ -2314,26 +2396,26 @@ class MainWindow(QMainWindow):
             try:
                 self._vlc_player.set_time(int(ms))
             except Exception:
-                pass
+                log_ignored()
         else:
             try:
                 if self._player is not None:
                     self._player.setPosition(int(ms))
             except Exception:
-                pass
+                log_ignored()
 
     def _media_set_rate(self, rate: float) -> None:
         if self._vlc_active():
             try:
                 self._vlc_player.set_rate(float(rate))
             except Exception:
-                pass
+                log_ignored()
         else:
             try:
                 if self._player is not None:
                     self._player.setPlaybackRate(float(rate))
             except Exception:
-                pass
+                log_ignored()
 
     def _vlc_play(self, path: Path) -> bool:
         """Play `path` through libVLC (set_hwnd into video_widget).
@@ -2362,7 +2444,7 @@ class MainWindow(QMainWindow):
                     self._vlc_player.video_set_mouse_input(False)
                     self._vlc_player.video_set_key_input(False)
                 except Exception:
-                    pass
+                    log_ignored()
             media = self._vlc_inst.media_new(str(path))
             self._vlc_player.set_media(media)
             self._last_vlc_dur = 0
@@ -2377,7 +2459,7 @@ class MainWindow(QMainWindow):
                 if 0 <= idx < len(SPEED_STEPS):
                     self._vlc_player.set_rate(SPEED_STEPS[idx])
             except Exception:
-                pass
+                log_ignored()
             self._cursor_prev = None
             self._apply_aspect_vlc()           # right-click ratio (None resets)
             self._vlc_timer.start()            # duration / position / state (250 ms)
@@ -2402,7 +2484,7 @@ class MainWindow(QMainWindow):
                 self._vlc_player.stop()
                 self._vlc_player.set_media(None)
         except Exception:
-            pass
+            log_ignored()
 
     def _vlc_tick(self):
         """250ms poll for duration/position/state of the VLC engine."""
@@ -2420,9 +2502,11 @@ class MainWindow(QMainWindow):
                 self._last_vlc_state = state
                 self._update_play_button()
             if state == _vlc.State.Error:
+                # Every failure, including a REPEAT failure of a file that
+                # failed before, goes to the error page + skip (the old
+                # "index not in _failed" guard left a black screen).
                 self._stop_vlc()
-                if self.playlist and 0 <= self.index < len(self.playlist) \
-                        and self.index not in self._failed:
+                if self.playlist and 0 <= self.index < len(self.playlist):
                     self._on_file_failed(self.playlist[self.index])
                 return
             if state == _vlc.State.Ended:
@@ -2439,7 +2523,7 @@ class MainWindow(QMainWindow):
                     self._vlc_fill_apply()
                     self._update_info_chip()
         except Exception:
-            pass
+            log_ignored()
 
     def _vlc_media_ended(self):
         """VLC reached EndOfMedia: route through the same loop/next logic
@@ -2732,7 +2816,7 @@ class MainWindow(QMainWindow):
                 self._vlc_player.play()
             self._update_play_button()
         except Exception:
-            pass
+            log_ignored()
 
     # --- fill (crop) vs fit (letterbox) + auto-fullscreen -------------------
     def _on_fill_toggled(self, checked: bool):
@@ -2747,7 +2831,7 @@ class MainWindow(QMainWindow):
             key = "fitMode" if self._video_fill else "fillMode"
             self.btn_fill.setToolTip(self.strings.get(key, ""))
         except Exception:
-            pass
+            log_ignored()
 
     def _apply_video_fill(self):
         """Apply the fill/fit preference to whichever engine is live.
@@ -2761,7 +2845,7 @@ class MainWindow(QMainWindow):
             try:
                 vw.setAspectRatioMode(expanding)
             except Exception:
-                pass
+                log_ignored()
         self._vlc_fill_apply()
 
     def _vlc_fill_apply(self):
@@ -2787,7 +2871,7 @@ class MainWindow(QMainWindow):
                     if w > 0 and h > 0:
                         vw, vh = w, h
                 except Exception:
-                    pass
+                    log_ignored()
             if self._video_fill:
                 s = max(cw / vw, ch / vh)
             else:
@@ -2796,7 +2880,7 @@ class MainWindow(QMainWindow):
             th = max(1, int(vh * s + 0.5))
             self.vlc_frame.setGeometry((cw - tw) // 2, (ch - th) // 2, tw, th)
         except Exception:
-            pass
+            log_ignored()
 
     def _auto_enter_fullscreen(self):
         """The requested behaviour: while a video plays and the mouse has
@@ -2825,7 +2909,7 @@ class MainWindow(QMainWindow):
                         and not (wr.l <= pt.x < wr.r and wr.t <= pt.y < wr.b):
                     return  # cursor is outside the window — user is elsewhere
         except Exception:
-            pass
+            log_ignored()
         self._auto_fs = True
         self._enter_fullscreen()
 
@@ -2838,7 +2922,7 @@ class MainWindow(QMainWindow):
             for tb in self.findChildren(QToolBar):
                 tb.setVisible(False)
         except Exception:
-            pass
+            log_ignored()
         self.btn_fs.setIcon(_qicon("minimize"))
         self.btn_fs.setToolTip(self.strings["exitFullscreen"])
         self._position_overlays()
@@ -2855,7 +2939,7 @@ class MainWindow(QMainWindow):
             for tb in self.findChildren(QToolBar):
                 tb.setVisible(True)
         except Exception:
-            pass
+            log_ignored()
         self.btn_fs.setIcon(_qicon("maximize"))
         self.btn_fs.setToolTip(self.strings["fullscreen"])
         self._position_overlays()
@@ -2873,7 +2957,7 @@ class MainWindow(QMainWindow):
                     else:
                         self._vlc_player.play()
                 except Exception:
-                    pass
+                    log_ignored()
             elif self._player is not None:
                 if self._player.playbackState() == _qmp().PlaybackState.PlayingState:
                     self._player.pause()
@@ -2890,7 +2974,7 @@ class MainWindow(QMainWindow):
                 else:
                     self._show_anim_frame(self._anim_index)
             except Exception:
-                pass
+                log_ignored()
             self._update_play_button()
         elif kind == KIND_IMAGE:
             # Images: Space/Play moves to the next file (like a slideshow step).
@@ -2978,7 +3062,7 @@ class MainWindow(QMainWindow):
             self._seeking = False
             self._media_set_position(self.seek_slider.value())
         except Exception:
-            pass
+            log_ignored()
 
     def _on_autohide_toggled(self, checked: bool):
         """Toolbar toggle: remember the choice; turning it off brings
@@ -3019,7 +3103,7 @@ class MainWindow(QMainWindow):
                 if self.pill.isVisible():
                     self._refresh_time_label()
             except Exception:
-                pass
+                log_ignored()
 
     def _on_duration(self, ms: int):
         self.seek_slider.setRange(0, max(0, ms))
@@ -3047,7 +3131,7 @@ class MainWindow(QMainWindow):
                         self._resize_window_to_media(w, h)
                         self._update_info_chip()
             except Exception:
-                pass
+                log_ignored()
         if status == QMediaPlayer.MediaStatus.EndOfMedia:
             if self._loop:
                 self.player.setPosition(0)
@@ -3060,12 +3144,12 @@ class MainWindow(QMainWindow):
                 self._update_play_button()
 
     def _on_player_error(self, error, error_string):
-        if self.index < 0 or not self.playlist:
+        if not self.playlist or not (0 <= self.index < len(self.playlist)):
             return
         # A decode error mid-playback is treated like a corrupt file.
-        path = self.playlist[self.index]
-        if self.index not in self._failed:
-            self._on_file_failed(path)
+        # _on_file_failed ignores repeats of the same attempt itself.
+        log.info("Qt player error %s: %s", error, error_string)
+        self._on_file_failed(self.playlist[self.index])
 
     def _on_seek_value_changed(self, value: int):
         """Knob dragged / bar clicked: the time label follows the knob."""
@@ -3074,7 +3158,7 @@ class MainWindow(QMainWindow):
         try:
             self._refresh_time_label(int(value))
         except Exception:
-            pass
+            log_ignored()
 
     def _refresh_time_label(self, pos_ms=None):
         # One format for both values (F1): if the duration has hours,
@@ -3127,12 +3211,12 @@ class MainWindow(QMainWindow):
                 try:
                     anim.finished.disconnect(self._finish_pill_hide)
                 except Exception:
-                    pass
+                    log_ignored()
             try:
                 if anim.state() == QPropertyAnimation.State.Running:
                     anim.stop()
             except Exception:
-                pass
+                log_ignored()
             anim.deleteLater()
 
     def _show_pill_animated(self):
@@ -3228,7 +3312,7 @@ class MainWindow(QMainWindow):
             if not self.isFullScreen() and not self._toolbar.isVisible():
                 self._toolbar.show()
         except Exception:
-            pass
+            log_ignored()
         try:
             if getattr(self, "_auto_hide", True) \
                     and (self._is_playing() or self.index >= 0):
@@ -3236,7 +3320,7 @@ class MainWindow(QMainWindow):
             else:
                 self._idle_timer.stop()
         except Exception:
-            pass
+            log_ignored()
 
     def _on_idle_timeout(self):
         """3s without input while media is open: the bottom bar slides
@@ -3258,7 +3342,7 @@ class MainWindow(QMainWindow):
             self._toolbar.hide()
             self._hide_pill_animated(after_idle=True)
         except Exception:
-            pass
+            log_ignored()
 
     def _toggle_info_chip(self):
         try:
@@ -3269,7 +3353,7 @@ class MainWindow(QMainWindow):
                 self._info_chip.show()
                 self._position_overlays()
         except Exception:
-            pass
+            log_ignored()
 
     def _update_info_chip(self):
         """Info chip text: 6 / 6 · 1920x1080 · 2.4 MB (F6)."""
@@ -3296,14 +3380,14 @@ class MainWindow(QMainWindow):
                     if self._aspect.active and self._vlc_active():
                         parts.append(self._aspect_text())
                 except Exception:
-                    pass
+                    log_ignored()
             try:
                 parts.append(format_bytes(p.stat().st_size))
             except Exception:
-                pass
+                log_ignored()
             self._info_chip.setText(" · ".join(parts))
         except Exception:
-            pass
+            log_ignored()
 
     # --- volume / speed / loop ---
     def _on_volume_changed(self, v: int):
@@ -3315,7 +3399,7 @@ class MainWindow(QMainWindow):
             if self._vlc_active():
                 self._vlc_player.audio_set_volume(int(v))
         except Exception:
-            pass
+            log_ignored()
         self._update_mute_button()
 
     def _bump_volume(self, delta: int):
@@ -3330,7 +3414,7 @@ class MainWindow(QMainWindow):
                 self._vlc_player.audio_set_mute(self._muted)
             self.settings.setValue("muted", self._muted)
         except Exception:
-            pass
+            log_ignored()
         self._update_mute_button()
 
     def _update_mute_button(self):
@@ -3348,7 +3432,7 @@ class MainWindow(QMainWindow):
                 self._media_set_rate(rate)
                 self.settings.setValue("speed", rate)   # persist (2026-11-23)
             except Exception:
-                pass
+                log_ignored()
 
     def _on_loop_clicked(self, checked: bool):
         self._loop = bool(checked)
@@ -3424,7 +3508,7 @@ class MainWindow(QMainWindow):
             self.raise_()
             self.activateWindow()
         except Exception:
-            pass
+            log_ignored()
 
     # --- toast (floating overlay on the media) ---
     def toast(self, msg: str):
@@ -3435,13 +3519,13 @@ class MainWindow(QMainWindow):
             self._toast_label.show()
             self._toast_timer.start(3500)
         except Exception:
-            pass
+            log_ignored()
 
     def closeEvent(self, event):
         try:
             self._flush_frame_log()
         except Exception:
-            pass
+            log_ignored()
         self._stop_movie()   # release the open GIF file handle promptly
         try:
             self._stop_vlc()
@@ -3450,13 +3534,13 @@ class MainWindow(QMainWindow):
                 self._vlc_inst = None
                 self._vlc_player = None
         except Exception:
-            pass
+            log_ignored()
         self._qt_stop()
         try:   # don't leave thumbnail workers running while Qt tears down
             self._thumb_pool.clear()
             self._thumb_pool.waitForDone(500)
         except Exception:
-            pass
+            log_ignored()
         super().closeEvent(event)
 
 
@@ -3486,7 +3570,7 @@ def _forward_to_running(paths) -> bool:
             try:
                 ctypes.windll.user32.AllowSetForegroundWindow(-1)  # ASFW_ANY
             except Exception:
-                pass
+                log_ignored()
         return True
     except Exception:
         return False
@@ -3502,7 +3586,7 @@ def _start_instance_server(holder: dict):
         try:   # only the same Windows user may talk to us
             server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
         except Exception:
-            pass
+            log_ignored()
         if not server.listen(SINGLE_INSTANCE_NAME):
             return None
     except Exception:
@@ -3530,7 +3614,7 @@ def _start_instance_server(holder: dict):
         try:
             buf.extend(bytes(conn.readAll()))
         except Exception:
-            pass
+            log_ignored()
         try:
             pending_conns.remove(conn)
         except ValueError:
@@ -3538,7 +3622,7 @@ def _start_instance_server(holder: dict):
         try:
             conn.deleteLater()
         except Exception:
-            pass
+            log_ignored()
         window = holder.get("window")
         if window is None:
             return
@@ -3591,7 +3675,7 @@ def main(argv=None) -> int:
         # photos, very long screenshots): they showed "could not open".
         QImageReader.setAllocationLimit(1024)
     except Exception:
-        pass
+        log_ignored()
 
     # If an instance is already running, forward the files and exit.
     # With no files either: forward an empty payload so the running
@@ -3615,4 +3699,9 @@ def main(argv=None) -> int:
     # they merge with THIS launch's files (see launchbatch.py).
     if "batcher" in holder:
         holder["batcher"].start(argv, time.monotonic())
+    # CI smoke test of the BUILT app (see selftest.py); never set normally.
+    report = os.environ.get("ONYXVIEW_SELFTEST")
+    if report:
+        from . import selftest
+        selftest.run(app, window, report)
     return app.exec()

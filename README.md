@@ -1,139 +1,118 @@
-# OnyxView / اونیکس‌ویو
+# OnyxView
 
-[![CI](https://github.com/rezamxs/OnyxView/actions/workflows/ci.yml/badge.svg)](https://github.com/rezamxs/OnyxView/actions/workflows/ci.yml)
+**English** | [فارسی](README.fa.md)
 
-A minimal, dark **liquid-glass** media viewer for Windows — one playlist for
-everything in a folder. Select many files at once in Explorer (photos, voice
-notes, GIFs, videos), open them with OnyxView, and walk through all of them
-with Next / Previous instead of opening them one by one.
+[![CI](https://github.com/rezamxs/OnyxView/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/rezamxs/OnyxView/actions/workflows/ci.yml?query=branch%3Amain)
+[![Release](https://img.shields.io/github/v/release/rezamxs/OnyxView?sort=semver)](https://github.com/rezamxs/OnyxView/releases/latest)
+[![Platform: Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D6)](#requirements)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-<div dir="rtl">
+> One playlist for everything in a folder: photos, GIFs, voice notes and videos, with Next and Previous instead of opening files one by one.
 
-یک نمایشگر مدیای مینیمال با تم تیرهٔ شیشه‌ای برای ویندوز — یک لیست پخش برای
-همه‌چیزِ داخل یک پوشه. چند فایل را با هم در اکسپلورر انتخاب کنید (عکس، ویس،
-گیف، ویدیو)، با OnyxView بازشان کنید و با «بعدی / قبلی» بین همه‌شان جابه‌جا
-شوید؛ دیگر لازم نیست تک‌تک بازشان کنید.
+OnyxView is a minimal media viewer for Windows with a dark, glass-style interface. Select a handful of files in Explorer (or open a whole folder), open them with OnyxView, and walk through all of them in one window. It is written in Python with PySide6 (Qt 6) and plays video through libVLC when VLC is installed. The project was called UniViewer before it was renamed to OnyxView.
 
-</div>
+## Features
 
-## Download & install / دانلود و نصب
+- **One mixed playlist.** Images, GIFs, video and audio share one list. Opening a single file loads its whole folder and starts at that file. Files are sorted naturally (`file2` before `file10`).
+- **Open with from Explorer.** Select several files, right-click, **Open with → OnyxView**. While OnyxView is running, newly opened files go to the same window instead of a second one.
+- **Drag and drop** adds files to the current list without duplicates.
+- **Broken files don't stop you.** Unsupported files are skipped (a toast shows how many). A file that can't be played shows a "can't play" page and OnyxView moves on to the next file that works.
+- **Playback controls:** play/pause, seek bar, volume and mute, speed from 0.25× to 4×, loop, fullscreen. Volume, speed and loop are remembered. The control bar hides after 3 seconds without mouse movement.
+- **Photos:** the mouse wheel zooms around the cursor and dragging pans. Very tall images, like long screenshots, open fitted to width so you can scroll through them.
+- **Video aspect ratio** (libVLC engine): right-click the video for Auto, fit, fill, 16:9, 4:3, 21:9 or a custom ratio, per file or kept for the next videos.
+- **Playlist sidebar** with lazy thumbnails for images, built in the background so big folders stay responsive.
+- **English and Persian (فارسی)** interface; your choice is remembered.
 
-1. Open the [Releases page](https://github.com/rezamxs/OnyxView/releases)
-   and download **`OnyxView-<version>-win64.zip`** (one file).
-2. Extract it anywhere, open the `OnyxView` folder and run `OnyxView.exe`.
-   It is portable — there is no installer.
-3. Optional — add OnyxView to Explorer's **Open with** menu (per user, no
-   admin rights). In the extracted `OnyxView` folder run:
+## Download and install
+
+1. Go to the [latest release](https://github.com/rezamxs/OnyxView/releases/latest) and download **`OnyxView-<version>-win64.zip`** (one file).
+2. Extract it anywhere and run `OnyxView.exe` inside the `OnyxView` folder. It is portable: there is no installer and nothing is written to Program Files.
+3. **Windows SmartScreen:** the exe is not code-signed, so Windows may show *"Windows protected your PC"* the first time. Click **More info → Run anyway**. Only do this for a zip you downloaded from this repository's Releases page.
+4. Optional: add OnyxView to Explorer's **Open with** menu for your user account (no admin rights needed). In the extracted `OnyxView` folder run:
 
    ```bat
    powershell -ExecutionPolicy Bypass -File scripts\register_open_with.ps1
    ```
 
-   Undo it with the same command plus `-Unregister`.
+   Run the same command with `-Unregister` to remove it.
 
-Requirements: Windows 10 or 11, 64-bit. For the best video playback install
-[VLC](https://www.videolan.org/vlc/) (64-bit); without it OnyxView falls back
-to Qt Multimedia.
+### Requirements
 
-> The `v1.0.0` release was uploaded by hand as five `.partNN.rar` volumes.
-> New releases are built by CI as a single zip (see `docs/BUILD.md`).
+- Windows 10 or 11, 64-bit.
+- For the smoothest video playback, install [VLC](https://www.videolan.org/vlc/) (64-bit). OnyxView uses its libVLC engine when it finds it; libVLC is not bundled. Without VLC, video and audio play through Qt Multimedia, and the right-click aspect-ratio menu is not available.
 
-<div dir="rtl">
+## Usage
 
-۱. از [صفحهٔ Releases](https://github.com/rezamxs/OnyxView/releases) فقط
-فایل **`OnyxView-<version>-win64.zip`** را دانلود کنید.
-۲. آن را از حالت فشرده خارج کنید و `OnyxView.exe` را داخل پوشهٔ `OnyxView`
-اجرا کنید؛ نسخهٔ پرتابل است و نصب لازم ندارد.
-۳. (اختیاری) برای اضافه شدن به منوی **Open with** اکسپلورر، دستور بالا را
-داخل همان پوشه اجرا کنید.
+| Action | How |
+|---|---|
+| Next / previous file | <kbd>N</kbd> / <kbd>P</kbd>, or the arrow buttons |
+| Photo: next / previous | <kbd>→</kbd> / <kbd>←</kbd> |
+| Video or audio: seek ±5 s | <kbd>→</kbd> / <kbd>←</kbd> |
+| Volume ±5 | <kbd>↑</kbd> / <kbd>↓</kbd> |
+| Play / pause | <kbd>Space</kbd>, or click the video |
+| Fullscreen | <kbd>F</kbd>, <kbd>F11</kbd> or double-click; <kbd>Esc</kbd> to leave |
+| Mute / loop | <kbd>M</kbd> / <kbd>L</kbd> |
+| Zoom in / out / fit (photos) | <kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd>, or the mouse wheel |
+| Show or hide the playlist | <kbd>Ctrl</kbd>+<kbd>B</kbd> |
+| Open files | <kbd>Ctrl</kbd>+<kbd>O</kbd> |
+| File info | <kbd>I</kbd> |
+| Aspect-ratio menu (video) | Right-click the video, or <kbd>A</kbd> |
 
-نیازمندی‌ها: ویندوز ۱۰ یا ۱۱، ۶۴بیتی. برای پخش روان‌تر ویدیو، VLC (۶۴بیتی)
-را نصب کنید؛ بدون آن، پخش ویدیو با موتور جایگزین Qt انجام می‌شود.
+When the playlist has focus, the arrow keys and <kbd>Enter</kbd> move through the list and play the selected file. With loop off, automatic playback stops at the last file; manual Next and Previous wrap around.
 
-</div>
+## Supported formats
 
-## What it does / چه کار می‌کند
+| Kind | Extensions |
+|---|---|
+| Video | mp4, mkv, avi, mov, webm, wmv, flv, m4v, mpg, mpeg, ts, m2ts, 3gp, ogv |
+| Audio | mp3, wav, flac, aac, m4a, ogg, oga, opus, wma, amr, aiff |
+| Images | jpg, jpeg, png, bmp, tif, tiff, ico, svg, webp, avif, heic, heif |
+| Animated | gif, apng |
 
-- **Multi-select / folder open:** Explorer → select files → right-click →
-  Open with → OnyxView, or open a whole folder from inside the app. One
-  playlist is built from all of them, natural-sorted (`file2` before
-  `file10`). Opening a single file loads its whole folder and starts at that
-  file.
-- **Mixed playlist:** images, GIFs, video and audio share one list. With
-  loop off, auto-play stops on the last file; manual Next/Prev wraps around;
-  loop on replays the current file.
-- **No blocking errors:** unsupported files are skipped (the count appears in
-  a toast); a corrupt file shows a toast and the viewer moves on.
-- **Single instance:** opening more files while OnyxView runs sends them to
-  the running window instead of opening a second one.
-- **Controls:** previous / play-pause / next, seek bar and time, volume and
-  mute, speed 0.25×–4× (remembered), loop, fullscreen, playlist sidebar,
-  drag & drop (appends, no duplicates), English / فارسی (remembered). The
-  control bar hides after 3 s without mouse movement and returns on any
-  input.
-- **Photo zoom:** mouse wheel zooms around the cursor, drag pans; zoom resets
-  on the next file. Over a video the wheel changes the volume.
-- **Aspect ratio (videos):** right-click menu — Auto, fit, fill, 16:9, 4:3,
-  21:9 or a custom ratio, per file or kept for the next videos.
-- **Formats:** video `mp4 mkv avi mov webm wmv flv m4v mpg mpeg ts m2ts 3gp
-  ogv`; audio `mp3 wav flac aac m4a ogg oga opus wma amr aiff`; images `jpg
-  jpeg png bmp tif tiff ico svg webp avif heic heif`; animated `gif apng`.
+Animated WebP files are shown as a still image (first frame). Whether a particular video or audio codec plays depends on the engine (libVLC or Qt Multimedia).
 
-<div dir="rtl">
+## Build from source
 
-- **انتخاب چندتایی یا باز کردن پوشه:** همهٔ فایل‌ها در یک لیست پخش با ترتیب طبیعی.
-- **لیست پخش ترکیبی:** عکس، گیف، ویدیو و صدا در یک لیست.
-- **بدون پیغام خطای مزاحم:** فایل‌های پشتیبانی‌نشده رد می‌شوند و فایل خراب فقط یک پیام کوتاه نشان می‌دهد.
-- **فقط یک پنجره:** فایل‌های جدید به همان پنجرهٔ باز فرستاده می‌شوند.
-- **زوم عکس، تنظیم نسبت تصویر ویدیو، سرعت پخش، تکرار، تمام‌صفحه و رابط دوزبانه.**
-
-</div>
-
-## Video engine / موتور ویدیو
-
-libVLC (via `python-vlc`) is the default video engine: it renders on its own
-thread, so the window stays responsive on old GPUs where Qt Multimedia
-stuttered. If libVLC is missing, or fails on a file, playback falls back to
-Qt Multimedia. `ONYXVIEW_VIDEO_ENGINE=qt` forces the Qt engine.
-
-## Build from source / ساخت از سورس
-
-Needs Python 3.11+ on Windows.
+You need Python 3.11+ on Windows.
 
 ```bat
 build.bat
 ```
 
-creates `.venv`, installs `requirements.txt` and runs PyInstaller
-(`OnyxView.spec`, one-folder build). The app lands in
-`dist\OnyxView\OnyxView.exe`. `build-fast.bat` rebuilds faster after small
-changes; `run.bat` runs from source without building. See
-[`docs/BUILD.md`](docs/BUILD.md) for release steps and size notes.
+This creates `.venv`, installs `requirements.txt` and runs PyInstaller with `OnyxView.spec` (one-folder build). The app lands in `dist\OnyxView\OnyxView.exe`. `build-fast.bat` rebuilds faster after small changes, and `run.bat` runs from source without building.
 
-## Tests / تست‌ها
+Run the tests:
 
 ```bat
 .venv\Scripts\python.exe -m unittest discover -s tests
 .venv\Scripts\python.exe tests\smoke_with_qt_stub.py
 ```
 
-Unit/regression tests plus a Qt-stub smoke run cover playlist logic, i18n
-parity, click detection, logging, fit-size math, GIF playback, zoom/pan,
-settings persistence and end-of-list behaviour. Tests never touch your real
-settings (`ONYXVIEW_SETTINGS_INI` redirects them to a temp INI). CI runs them
-on Windows for every pull request.
+CI runs the tests, builds the app on Windows, then starts the built exe in a self-test mode that checks it can open every supported image format, and reports the build size. Releases are built by CI from a version tag. See [docs/BUILD.md](docs/BUILD.md) for release steps and notes on the build size.
 
-## Environment variables (developer) / متغیرهای محیطی
+<details>
+<summary>Developer environment variables</summary>
 
 | Variable | Effect |
 |---|---|
-| `ONYXVIEW_VIDEO_ENGINE=qt` | force the Qt Multimedia engine (default libVLC) |
-| `ONYXVIEW_MEDIA_BACKEND` | override `QT_MEDIA_BACKEND` before Qt loads (`windows` or `ffmpeg`) |
-| `ONYXVIEW_LOG=debug` | verbose logging to `%LOCALAPPDATA%\OnyxView\onyxview.log` |
-| `ONYXVIEW_FRAME_LOG` / `ONYXVIEW_HEARTBEAT_LOG` | diagnostic CSV logs |
-| `ONYXVIEW_SETTINGS_INI` | redirect settings to an INI file (test isolation) |
+| `ONYXVIEW_VIDEO_ENGINE=qt` | Force the Qt Multimedia engine (default: libVLC when available) |
+| `ONYXVIEW_MEDIA_BACKEND` | Override `QT_MEDIA_BACKEND` before Qt loads (`windows` or `ffmpeg`) |
+| `ONYXVIEW_LOG=debug` | Verbose logging to `%LOCALAPPDATA%\OnyxView\onyxview.log` |
+| `ONYXVIEW_FRAME_LOG` / `ONYXVIEW_HEARTBEAT_LOG` | Diagnostic CSV logs |
+| `ONYXVIEW_SETTINGS_INI` | Store settings in an INI file instead (used by the tests) |
+| `ONYXVIEW_SELFTEST=<report.json>` | CI self-test of the built app: open a folder, check, write a report, exit |
 
-## Licence / مجوز
+</details>
 
-MIT — see [`LICENSE`](LICENSE). Icons: [Lucide](https://lucide.dev) (ISC).
-libVLC is not bundled.
+## Privacy
+
+OnyxView works entirely offline. It does not connect to the internet, collect usage data or send your files anywhere. It only keeps:
+
+- your preferences (language, volume, mute, speed, loop, control-bar and aspect-ratio choices) in the Windows registry under `HKEY_CURRENT_USER\Software\OnyxView`;
+- a small rotating log file at `%LOCALAPPDATA%\OnyxView\onyxview.log` to help diagnose crashes. It can contain the names and paths of files that failed to open.
+
+The optional **Open with** script only adds per-user registry entries, which `-Unregister` removes.
+
+## License
+
+[MIT](LICENSE). Icons: [Lucide](https://lucide.dev) (ISC). VLC and libVLC are separate software from VideoLAN and are not included.

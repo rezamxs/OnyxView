@@ -28,6 +28,34 @@ def log_path() -> Path:
     return Path(base) / "OnyxView" / "onyxview.log"
 
 
+_IGNORED_LIMIT = 3
+_ignored_counts: dict = {}
+
+
+def log_ignored(limit: int = _IGNORED_LIMIT) -> None:
+    """Call inside an ``except`` block whose error is deliberately ignored
+    (the app keeps going), instead of a bare ``pass``.
+
+    The error is logged at INFO with its traceback and the function/line
+    it came from, at most ``limit`` times per call site per run, so a
+    failure inside a 50 ms poll can't flood the log."""
+    log = logging.getLogger(LOG_NAME)
+    if not log.isEnabledFor(logging.INFO):
+        return
+    try:
+        f = sys._getframe(1)
+        key = (f.f_code.co_filename, f.f_lineno)
+        where = f"{f.f_code.co_name}:{f.f_lineno}"
+    except Exception:  # pragma: no cover - no frame support
+        key, where = ("?", 0), "?"
+    n = _ignored_counts.get(key, 0)
+    if n >= limit:
+        return
+    _ignored_counts[key] = n + 1
+    more = " (further errors here are not logged)" if n + 1 == limit else ""
+    log.info("ignored error in %s%s", where, more, exc_info=True)
+
+
 def init_logging() -> logging.Logger:
     log = logging.getLogger(LOG_NAME)
     if log.handlers:                      # already initialised
