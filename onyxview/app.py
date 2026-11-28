@@ -73,8 +73,8 @@ def _load_vlc():
 
 
 def _ensure_pil_plugins():
-    """Register the HEIC/HEIF/AVIF Pillow plugins on first use (importing
-    pillow_heif/pillow_avif loads libheif: slow, RAM-hungry, and it used to
+    """Register the HEIC/HEIF (and, on an old Pillow, AVIF) Pillow plugins
+    on first use (importing pillow_heif loads libheif: slow, RAM-hungry, and it used to
     run at every launch even if no such file was ever opened)."""
     global _pil_plugins_done
     if _pil_plugins_done:
@@ -85,10 +85,18 @@ def _ensure_pil_plugins():
         pillow_heif.register_heif_opener()
     except Exception:
         log_ignored()
+    # Pillow >= 11.2 reads AVIF itself (the built app ships only that);
+    # the old pillow-avif-plugin is only tried for an older Pillow.
     try:
-        import pillow_avif  # type: ignore  # noqa: F401
+        from PIL import features
+        has_avif = bool(features.check("avif"))
     except Exception:
-        log_ignored()
+        has_avif = False
+    if not has_avif:
+        try:
+            import pillow_avif  # type: ignore  # noqa: F401
+        except Exception:
+            log_ignored()
 
 from .i18n import get_strings, to_persian_digits
 from ._env import choose_video_engine
