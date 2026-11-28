@@ -1,0 +1,75 @@
+name: Release
+
+# Push a tag like v1.0.1 -> tests run, the app is built, and ONE file
+# (OnyxView-<version>-win64.zip) is attached to the GitHub Release for
+# that tag. GitHub release assets may be up to 2 GB each, so the build
+# never needs to be split into parts.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to (re)build and attach the zip to, e.g. v1.0.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONIOENCODING: utf-8
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Tests
+        run: |
+          python -m unittest discover -s tests
+          python tests\smoke_with_qt_stub.py
+
+      - name: Build
+        run: python -m PyInstaller --noconfirm --clean --distpath dist --workpath build OnyxView.spec
+
+      - name: Package one zip
+        id: pkg
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          $zip = "OnyxView-$version-win64.zip"
+          if (-not (Test-Path dist\OnyxView\OnyxView.exe)) { throw "build produced no exe" }
+          New-Item -ItemType Directory -Force dist\OnyxView\scripts | Out-Null
+          Copy-Item scripts\register_open_with.ps1 dist\OnyxView\scripts\
+          Copy-Item LICENSE dist\OnyxView\
+          Compress-Archive -Path dist\OnyxView -DestinationPath $zip -CompressionLevel Optimal
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+          "{0}: {1:N1} MB" -f $zip, ((Get-Item $zip).Length / 1MB)
+
+      - name: Attach to the GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = "${{ steps.pkg.outputs.zip }}"
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG $zip --clobber
+          } else {
+            gh release create $env:TAG $zip --title "OnyxView $env:TAG" --generate-notes
+          }

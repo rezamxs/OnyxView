@@ -5,3 +5,10 @@ dist/
 build/
 .mimosa/
 *.log
+
+# Release archives are built by .github/workflows/release.yml, never committed
+*.zip
+*.rar
+*.7z
+*.part*.rar
+*.00[0-9]

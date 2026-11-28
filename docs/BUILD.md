@@ -31,9 +31,23 @@ the fallback video engine).
    folder (LGPL) next to the exe. Without libVLC the app falls back to
    Qt Multimedia (no ratio menu).
 
-## Release checklist
+## Release (one file, built by CI)
 
-1. `python -m unittest discover -s tests` — must be green.
-2. `python tests\smoke_with_qt_stub.py` — must be green.
-3. `build.bat` → launch `dist\OnyxView\OnyxView.exe` once by hand.
-4. Zip `dist\OnyxView` as `OnyxView-<version>-win64.zip`.
+Releases are built by `.github/workflows/release.yml`, not by hand:
+
+1. Make sure CI (`.github/workflows/ci.yml`) is green on `main` — it runs
+   the unit tests, the Qt-stub smoke run and a PyInstaller build on
+   Windows.
+2. Tag and push: `git tag v1.0.1 && git push origin v1.0.1`.
+3. The workflow builds the app and attaches **one** file,
+   `OnyxView-<version>-win64.zip`, to the GitHub Release for that tag
+   (it creates the release if it does not exist yet). The zip holds the
+   portable `OnyxView` folder plus `scripts\register_open_with.ps1`.
+
+Do **not** split the build into `.partNN.rar` / `.001` volumes: a GitHub
+release asset may be up to 2 GB, and the zipped app is roughly 50 MB.
+Never commit build output (`dist/`, `build/`, archives) to the repo —
+`.gitignore` blocks it.
+
+To rebuild an existing tag after the workflow is on `main`: Actions →
+Release → Run workflow → enter the tag.
