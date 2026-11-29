@@ -32,7 +32,9 @@ fn try_play(
     while start.elapsed() < Duration::from_secs(15) {
         std::thread::sleep(Duration::from_millis(50));
         let state = engine.state();
-        played |= state == State::Playing && engine.time() > 0;
+        // like the app: time moved, or libVLC knew the length (a fast dummy
+        // audio output can finish a short file before the time ever updates)
+        played |= engine.time() > 0 || engine.length() > 0;
         let got_frame = frames.load(Ordering::SeqCst) > 0;
         match state {
             State::Error => return Err("libVLC reported an error".into()),
