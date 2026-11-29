@@ -1,6 +1,7 @@
 name: Release
 
-# Push a tag like v1.0.1 -> tests run, the app is built, and ONE file
+# Push a tag like v2.0.0 -> the Rust app is checked, tested, built,
+# packaged with libVLC and self-tested by rust.yml, and ONE file
 # (OnyxView-<version>-win64.zip) is attached to the GitHub Release for
 # that tag. GitHub release assets may be up to 2 GB each, so the build
 # never needs to be split into parts.
@@ -10,79 +11,39 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to (re)build and attach the zip to, e.g. v1.0.0"
+        description: "Existing tag to (re)build and attach the zip to, e.g. v2.0.0"
         required: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  build:
+    uses: ./.github/workflows/rust.yml
+    with:
+      ref: ${{ github.event.inputs.tag || github.ref_name }}
+
   release:
-    runs-on: windows-latest
-    timeout-minutes: 40
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
-      QT_QPA_PLATFORM: offscreen
-      PYTHONIOENCODING: utf-8
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          ref: ${{ env.TAG }}
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-
-      - name: Tests
-        run: |
-          python -m unittest discover -s tests
-          python tests\smoke_with_qt_stub.py
-
-      - name: Build
-        run: python -m PyInstaller --noconfirm --clean --distpath dist --workpath build OnyxView.spec
-
-      - name: Smoke-run the built exe (self-test)
-        shell: pwsh
-        run: |
-          python tests\make_sample_media.py selftest-media
-          $report = Join-Path $PWD "selftest-report.json"
-          $env:ONYXVIEW_SELFTEST = $report
-          $env:QT_QPA_PLATFORM = "windows"
-          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media')`"" -PassThru
-          $null = $p.Handle
-          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "the built app did not finish its self-test within 90 s" }
-          if (Test-Path $report) { Get-Content $report -Raw } else { "no report written" }
-          if ($p.ExitCode -ne 0) { throw "self-test of the built app failed (exit code $($p.ExitCode)); not releasing" }
-
-      - name: Package one zip
-        id: pkg
-        shell: pwsh
-        run: |
-          $version = $env:TAG.TrimStart('v')
-          $zip = "OnyxView-$version-win64.zip"
-          if (-not (Test-Path dist\OnyxView\OnyxView.exe)) { throw "build produced no exe" }
-          New-Item -ItemType Directory -Force dist\OnyxView\scripts | Out-Null
-          Copy-Item scripts\register_open_with.ps1 dist\OnyxView\scripts\
-          Copy-Item LICENSE dist\OnyxView\
-          Compress-Archive -Path dist\OnyxView -DestinationPath $zip -CompressionLevel Optimal
-          "zip=$zip" >> $env:GITHUB_OUTPUT
-          "{0}: {1:N1} MB" -f $zip, ((Get-Item $zip).Length / 1MB)
+          name: OnyxView-rust-win64
 
       - name: Attach to the GitHub Release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          $zip = "${{ steps.pkg.outputs.zip }}"
-          gh release view $env:TAG *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:TAG $zip --clobber
-          } else {
-            gh release create $env:TAG $zip --title "OnyxView $env:TAG" --generate-notes
-          }
+          zip="OnyxView-${TAG#v}-win64.zip"
+          mv OnyxView-rust-win64.zip "$zip"
+          ls -l "$zip"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$zip" --clobber
+          else
+            gh release create "$TAG" "$zip" --title "OnyxView $TAG" --generate-notes
+          fi

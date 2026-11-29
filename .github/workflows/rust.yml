@@ -1,0 +1,138 @@
+name: Rust
+
+# The Rust port (rust/): checks, tests, a release build packaged with the
+# checksum-pinned libVLC, a headless self-test of the BUILT app and a GUI
+# smoke run, then one zip as an artifact. release.yml reuses this workflow.
+on:
+  push:
+    branches: [rust/port]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Git ref to build (default: the triggering ref)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.workflow }}-${{ inputs.ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+      PYTHONIOENCODING: utf-8
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Format check
+        working-directory: rust
+        run: cargo fmt --check
+
+      - name: Clippy
+        working-directory: rust
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Tests (incl. Python parity cases)
+        working-directory: rust
+        run: cargo test --locked
+
+      - name: Release build
+        working-directory: rust
+        run: cargo build --release --locked
+
+      - name: Package (exe + checksum-pinned libVLC)
+        run: ./rust/scripts/package.ps1 -Exe rust/target/release/onyxview.exe -Out dist/OnyxView
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Sample media
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pillow pillow-heif imageio-ffmpeg
+          python rust/tools/make_samples.py selftest-media
+
+      - name: Self-test of the built app (headless decode + playback)
+        env:
+          ONYXVIEW_VLC_ARGS: --aout=adummy
+        run: |
+          $report = Join-Path $PWD "selftest-report.json"
+          $env:ONYXVIEW_SELFTEST = $report
+          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media')`"" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "the built app did not finish its self-test within 300 s" }
+          if (Test-Path $report) { Get-Content $report -Raw } else { "no report written" }
+          if ($p.ExitCode -ne 0) {
+            $log = Join-Path $env:LOCALAPPDATA "OnyxView\onyxview.log"
+            if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
+            throw "self-test of the built app failed (exit code $($p.ExitCode))"
+          }
+          "self-test passed"
+
+      - name: GUI smoke test (window opens, plays a video, closes)
+        env:
+          ONYXVIEW_VLC_ARGS: --aout=adummy
+          ONYXVIEW_SMOKE_SECONDS: "8"
+        run: |
+          $report = Join-Path $PWD "smoke-report.json"
+          $env:ONYXVIEW_SMOKE = $report
+          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\clip.mp4')`"" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the GUI did not close within 120 s" }
+          $log = Join-Path $env:LOCALAPPDATA "OnyxView\onyxview.log"
+          if (-not (Test-Path $report)) {
+            if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
+            throw "no smoke report (exit code $($p.ExitCode))"
+          }
+          $raw = Get-Content $report -Raw
+          $raw
+          $r = $raw | ConvertFrom-Json
+          if ($r.vlc -ne "ok" -or $r.view -ne "video" -or $r.failed.Count -gt 0) {
+            if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
+            throw "GUI smoke test failed (view=$($r.view), vlc=$($r.vlc))"
+          }
+          "GUI smoke test passed on the $($r.renderer) renderer"
+
+      - name: Zip and measure
+        run: |
+          $files = Get-ChildItem dist\OnyxView -Recurse -File
+          $unpacked = ($files | Measure-Object Length -Sum).Sum
+          Compress-Archive -Path dist\OnyxView -DestinationPath OnyxView-rust-win64.zip -CompressionLevel Optimal -Force
+          $zip = (Get-Item OnyxView-rust-win64.zip).Length
+          $line = "Rust build: unpacked {0:N1} MB ({1} bytes, {2} files), zip {3:N1} MB ({4} bytes). Python build: 120.8 MB unpacked, 48.2 MB zip" -f ($unpacked / 1MB), $unpacked, $files.Count, ($zip / 1MB), $zip
+          $line
+          "### $line" >> $env:GITHUB_STEP_SUMMARY
+          "Largest files:"
+          $files | Sort-Object Length -Descending | Select-Object -First 20 |
+            ForEach-Object { "{0,8:N2} MB  {1}" -f ($_.Length / 1MB), $_.FullName.Substring((Resolve-Path dist\OnyxView).Path.Length + 1) }
+
+      - name: Upload zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: OnyxView-rust-win64
+          path: OnyxView-rust-win64.zip
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
