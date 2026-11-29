@@ -91,7 +91,7 @@ jobs:
           }
           "self-test passed"
 
-      - name: GUI smoke test (window opens, plays a video, closes)
+      - name: GUI smoke test (window opens, draws video frames, closes)
         env:
           ONYXVIEW_VLC_ARGS: --aout=adummy
           ONYXVIEW_SMOKE_SECONDS: "8"
@@ -109,7 +109,10 @@ jobs:
           $raw = Get-Content $report -Raw
           $raw
           $r = $raw | ConvertFrom-Json
-          if ($r.vlc -ne "ok" -or $r.view -ne "video" -or $r.failed.Count -gt 0) {
+          # Opening one file loads its folder; the 2 s clip ends and the app
+          # moves on, so check that video frames were drawn, nothing failed,
+          # and the app is still showing media (not an error page).
+          if ($r.vlc -ne "ok" -or -not $r.video_frame -or $r.view -in "error", "welcome", "loading" -or $r.failed.Count -gt 0) {
             if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
             throw "GUI smoke test failed (view=$($r.view), vlc=$($r.vlc))"
           }
