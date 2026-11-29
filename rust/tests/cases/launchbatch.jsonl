@@ -1,0 +1,15 @@
+{"fn": "launch_batcher", "args": [1.5, [["start", ["a"], 0.0], ["add", ["b"], 0.5], ["add", ["c"], 1.0]]], "out": [null, ["a", "b"], ["a", "b", "c"]]}
+{"fn": "launch_batcher", "args": [1.5, [["start", ["a"], 0.0], ["add", ["b"], 2.0]]], "out": [null, ["b"]]}
+{"fn": "launch_batcher", "args": [1.5, [["start", [], 0.0], ["add", [], 0.1], ["add", ["  "], 0.2], ["add", ["x", "x", "y"], 0.3]]], "out": [null, null, null, ["x", "y"]]}
+{"fn": "launch_batcher", "args": [1.5, [["start", ["a", ""], 0.0], ["add", ["a", "b"], 1.5], ["add", ["c"], 3.1], ["add", ["d"], 4.6]]], "out": [null, ["a", "b"], ["c"], ["c", "d"]]}
+{"fn": "launch_batcher", "args": [1.5, [["add", ["solo"], 10.0], ["add", ["two"], 10.1]]], "out": [["solo"], ["solo", "two"]]}
+{"fn": "launch_batcher", "args": [0.0, [["start", ["a"], 0.0], ["add", ["b"], 0.5], ["add", ["c"], 1.0]]], "out": [null, ["b"], ["c"]]}
+{"fn": "launch_batcher", "args": [0.0, [["start", ["a"], 0.0], ["add", ["b"], 2.0]]], "out": [null, ["b"]]}
+{"fn": "launch_batcher", "args": [0.0, [["start", [], 0.0], ["add", [], 0.1], ["add", ["  "], 0.2], ["add", ["x", "x", "y"], 0.3]]], "out": [null, null, null, ["x", "y"]]}
+{"fn": "launch_batcher", "args": [0.0, [["start", ["a", ""], 0.0], ["add", ["a", "b"], 1.5], ["add", ["c"], 3.1], ["add", ["d"], 4.6]]], "out": [null, ["a", "b"], ["c"], ["d"]]}
+{"fn": "launch_batcher", "args": [0.0, [["add", ["solo"], 10.0], ["add", ["two"], 10.1]]], "out": [["solo"], ["solo", "two"]]}
+{"fn": "launch_batcher", "args": [3.0, [["start", ["a"], 0.0], ["add", ["b"], 0.5], ["add", ["c"], 1.0]]], "out": [null, ["a", "b"], ["a", "b", "c"]]}
+{"fn": "launch_batcher", "args": [3.0, [["start", ["a"], 0.0], ["add", ["b"], 2.0]]], "out": [null, ["a", "b"]]}
+{"fn": "launch_batcher", "args": [3.0, [["start", [], 0.0], ["add", [], 0.1], ["add", ["  "], 0.2], ["add", ["x", "x", "y"], 0.3]]], "out": [null, null, null, ["x", "y"]]}
+{"fn": "launch_batcher", "args": [3.0, [["start", ["a", ""], 0.0], ["add", ["a", "b"], 1.5], ["add", ["c"], 3.1], ["add", ["d"], 4.6]]], "out": [null, ["a", "b"], ["a", "b", "c"], ["a", "b", "c", "d"]]}
+{"fn": "launch_batcher", "args": [3.0, [["add", ["solo"], 10.0], ["add", ["two"], 10.1]]], "out": [["solo"], ["solo", "two"]]}

@@ -1,0 +1,39 @@
+{
+ "dirs": [
+  "f1",
+  "f2",
+  "f1/sub",
+  "empty"
+ ],
+ "files": [
+  "f1/a.jpg",
+  "f1/A2.PNG",
+  "f1/a10.png",
+  "f1/file2.mp4",
+  "f1/file10.mp4",
+  "f1/file1.mp4",
+  "f1/song.MP3",
+  "f1/voice.opus",
+  "f1/anim.gif",
+  "f1/x.apng",
+  "f1/doc.txt",
+  "f1/noext",
+  "f1/photo_2025.webp",
+  "f1/پرونده۲.jpg",
+  "f1/img²0.jpg",
+  "f1/img3.avif",
+  "f1/b.heic",
+  "f1/z.svg",
+  "f1/.hidden.png",
+  "f1/archive.tar.gz",
+  "f1/clip.TS",
+  "f1/a 1.jpeg",
+  "f2/b2.jpg",
+  "f2/b1.jpg",
+  "f2/b10.mp4",
+  "f2/readme.md",
+  "f1/sub/deep.jpg",
+  "top.png",
+  "top.txt"
+ ]
+}
