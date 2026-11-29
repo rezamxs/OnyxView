@@ -1,0 +1,77 @@
+{"fn": "classify", "args": ["a.jpg"], "out": "image"}
+{"fn": "classify", "args": ["A2.PNG"], "out": "image"}
+{"fn": "classify", "args": ["a10.png"], "out": "image"}
+{"fn": "classify", "args": ["file2.mp4"], "out": "video"}
+{"fn": "classify", "args": ["file10.mp4"], "out": "video"}
+{"fn": "classify", "args": ["file1.mp4"], "out": "video"}
+{"fn": "classify", "args": ["song.MP3"], "out": "audio"}
+{"fn": "classify", "args": ["voice.opus"], "out": "audio"}
+{"fn": "classify", "args": ["anim.gif"], "out": "animated"}
+{"fn": "classify", "args": ["x.apng"], "out": "animated"}
+{"fn": "classify", "args": ["doc.txt"], "out": "unsupported"}
+{"fn": "classify", "args": ["noext"], "out": "unsupported"}
+{"fn": "classify", "args": ["photo_2025.webp"], "out": "image"}
+{"fn": "classify", "args": ["پرونده۲.jpg"], "out": "image"}
+{"fn": "classify", "args": ["img²0.jpg"], "out": "image"}
+{"fn": "classify", "args": ["img3.avif"], "out": "image"}
+{"fn": "classify", "args": ["b.heic"], "out": "image"}
+{"fn": "classify", "args": ["z.svg"], "out": "image"}
+{"fn": "classify", "args": [".hidden.png"], "out": "image"}
+{"fn": "classify", "args": ["archive.tar.gz"], "out": "unsupported"}
+{"fn": "classify", "args": ["clip.TS"], "out": "video"}
+{"fn": "classify", "args": ["a 1.jpeg"], "out": "image"}
+{"fn": "classify", "args": [""], "out": "unsupported"}
+{"fn": "classify", "args": ["x.JPG"], "out": "image"}
+{"fn": "classify", "args": ["y.Jpeg"], "out": "image"}
+{"fn": "classify", "args": ["dir.d/file"], "out": "unsupported"}
+{"fn": "classify", "args": ["a.b.c.mkv"], "out": "video"}
+{"fn": "classify", "args": ["trailing."], "out": "unsupported"}
+{"fn": "natural_sort", "args": [["a.jpg", "A2.PNG", "a10.png", "file2.mp4", "file10.mp4", "file1.mp4", "song.MP3", "voice.opus", "anim.gif", "x.apng", "doc.txt", "noext", "photo_2025.webp", "پرونده۲.jpg", "img²0.jpg", "img3.avif", "b.heic", "z.svg", ".hidden.png", "archive.tar.gz", "clip.TS", "a 1.jpeg", "file2", "file10", "File1", "a01", "a1", "a001b", "x9y10z", "١٢", "۳۴", "img²0", "", "10", "2", "abc123def45", "file", "file2.", "a", "a1b", "a1", "x01", "x1", "x001y", "x1y"]], "out": ["", "2", "10", "١٢", "۳۴", ".hidden.png", "a", "a01", "a1", "a1", "a001b", "a1b", "A2.PNG", "a10.png", "a 1.jpeg", "a.jpg", "abc123def45", "anim.gif", "archive.tar.gz", "b.heic", "clip.TS", "doc.txt", "file", "File1", "file1.mp4", "file2", "file2.", "file2.mp4", "file10", "file10.mp4", "img3.avif", "img²0", "img²0.jpg", "noext", "photo_2025.webp", "song.MP3", "voice.opus", "x01", "x1", "x001y", "x1y", "x9y10z", "x.apng", "z.svg", "پرونده۲.jpg"]}
+{"fn": "build_playlist", "args": [[]], "out": []}
+{"fn": "start_index", "args": [[]], "out": 0}
+{"fn": "count_unsupported", "args": [[]], "out": 0}
+{"fn": "build_playlist", "args": [["f1/a10.png"]], "out": ["f1/.hidden.png", "f1/A2.PNG", "f1/a10.png", "f1/a 1.jpeg", "f1/a.jpg", "f1/anim.gif", "f1/b.heic", "f1/clip.TS", "f1/file1.mp4", "f1/file2.mp4", "f1/file10.mp4", "f1/img3.avif", "f1/img²0.jpg", "f1/photo_2025.webp", "f1/song.MP3", "f1/voice.opus", "f1/x.apng", "f1/z.svg", "f1/پرونده۲.jpg"]}
+{"fn": "start_index", "args": [["f1/a10.png"]], "out": 2}
+{"fn": "count_unsupported", "args": [["f1/a10.png"]], "out": 0}
+{"fn": "build_playlist", "args": [["f1/doc.txt"]], "out": []}
+{"fn": "start_index", "args": [["f1/doc.txt"]], "out": 0}
+{"fn": "count_unsupported", "args": [["f1/doc.txt"]], "out": 1}
+{"fn": "build_playlist", "args": [["f1"]], "out": ["f1/.hidden.png", "f1/A2.PNG", "f1/a10.png", "f1/a 1.jpeg", "f1/a.jpg", "f1/anim.gif", "f1/b.heic", "f1/clip.TS", "f1/file1.mp4", "f1/file2.mp4", "f1/file10.mp4", "f1/img3.avif", "f1/img²0.jpg", "f1/photo_2025.webp", "f1/song.MP3", "f1/voice.opus", "f1/x.apng", "f1/z.svg", "f1/پرونده۲.jpg"]}
+{"fn": "start_index", "args": [["f1"]], "out": 0}
+{"fn": "count_unsupported", "args": [["f1"]], "out": 0}
+{"fn": "build_playlist", "args": [["f2"]], "out": ["f2/b1.jpg", "f2/b2.jpg", "f2/b10.mp4"]}
+{"fn": "start_index", "args": [["f2"]], "out": 0}
+{"fn": "count_unsupported", "args": [["f2"]], "out": 0}
+{"fn": "build_playlist", "args": [["empty"]], "out": []}
+{"fn": "start_index", "args": [["empty"]], "out": 0}
+{"fn": "count_unsupported", "args": [["empty"]], "out": 0}
+{"fn": "build_playlist", "args": [["f2/b2.jpg", "f1/a.jpg", "f2/b1.jpg", "f1/file10.mp4"]], "out": ["f2/b1.jpg", "f2/b2.jpg", "f1/a.jpg", "f1/file10.mp4"]}
+{"fn": "start_index", "args": [["f2/b2.jpg", "f1/a.jpg", "f2/b1.jpg", "f1/file10.mp4"]], "out": 0}
+{"fn": "count_unsupported", "args": [["f2/b2.jpg", "f1/a.jpg", "f2/b1.jpg", "f1/file10.mp4"]], "out": 0}
+{"fn": "build_playlist", "args": [["f1/a.jpg", "f1/a.jpg"]], "out": ["f1/a.jpg"]}
+{"fn": "start_index", "args": [["f1/a.jpg", "f1/a.jpg"]], "out": 0}
+{"fn": "count_unsupported", "args": [["f1/a.jpg", "f1/a.jpg"]], "out": 0}
+{"fn": "build_playlist", "args": [["f1", "f1/a.jpg"]], "out": ["f1/.hidden.png", "f1/A2.PNG", "f1/a10.png", "f1/a 1.jpeg", "f1/a.jpg", "f1/anim.gif", "f1/b.heic", "f1/clip.TS", "f1/file1.mp4", "f1/file2.mp4", "f1/file10.mp4", "f1/img3.avif", "f1/img²0.jpg", "f1/photo_2025.webp", "f1/song.MP3", "f1/voice.opus", "f1/x.apng", "f1/z.svg", "f1/پرونده۲.jpg"]}
+{"fn": "start_index", "args": [["f1", "f1/a.jpg"]], "out": 0}
+{"fn": "count_unsupported", "args": [["f1", "f1/a.jpg"]], "out": 0}
+{"fn": "build_playlist", "args": [["missing.jpg"]], "out": []}
+{"fn": "start_index", "args": [["missing.jpg"]], "out": 0}
+{"fn": "count_unsupported", "args": [["missing.jpg"]], "out": 0}
+{"fn": "build_playlist", "args": [["missing.jpg", "f1/a.jpg"]], "out": ["f1/.hidden.png", "f1/A2.PNG", "f1/a10.png", "f1/a 1.jpeg", "f1/a.jpg", "f1/anim.gif", "f1/b.heic", "f1/clip.TS", "f1/file1.mp4", "f1/file2.mp4", "f1/file10.mp4", "f1/img3.avif", "f1/img²0.jpg", "f1/photo_2025.webp", "f1/song.MP3", "f1/voice.opus", "f1/x.apng", "f1/z.svg", "f1/پرونده۲.jpg"]}
+{"fn": "start_index", "args": [["missing.jpg", "f1/a.jpg"]], "out": 4}
+{"fn": "count_unsupported", "args": [["missing.jpg", "f1/a.jpg"]], "out": 0}
+{"fn": "build_playlist", "args": [["f1/sub/deep.jpg"]], "out": ["f1/sub/deep.jpg"]}
+{"fn": "start_index", "args": [["f1/sub/deep.jpg"]], "out": 0}
+{"fn": "count_unsupported", "args": [["f1/sub/deep.jpg"]], "out": 0}
+{"fn": "build_playlist", "args": [["top.png"]], "out": ["top.png"]}
+{"fn": "start_index", "args": [["top.png"]], "out": 0}
+{"fn": "count_unsupported", "args": [["top.png"]], "out": 0}
+{"fn": "build_playlist", "args": [["f2", "f1/doc.txt", "top.txt"]], "out": ["f2/b1.jpg", "f2/b2.jpg", "f2/b10.mp4"]}
+{"fn": "start_index", "args": [["f2", "f1/doc.txt", "top.txt"]], "out": 0}
+{"fn": "count_unsupported", "args": [["f2", "f1/doc.txt", "top.txt"]], "out": 2}
+{"fn": "build_playlist", "args": [["f1/doc.txt", "f2/b1.jpg"]], "out": ["f2/b1.jpg"]}
+{"fn": "start_index", "args": [["f1/doc.txt", "f2/b1.jpg"]], "out": 0}
+{"fn": "count_unsupported", "args": [["f1/doc.txt", "f2/b1.jpg"]], "out": 1}
+{"fn": "build_playlist", "args": [["f1/anim.gif", "f1/song.MP3", "f1/clip.TS"]], "out": ["f1/anim.gif", "f1/clip.TS", "f1/song.MP3"]}
+{"fn": "start_index", "args": [["f1/anim.gif", "f1/song.MP3", "f1/clip.TS"]], "out": 0}
+{"fn": "count_unsupported", "args": [["f1/anim.gif", "f1/song.MP3", "f1/clip.TS"]], "out": 0}

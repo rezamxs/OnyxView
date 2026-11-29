@@ -49,6 +49,10 @@ Notes:
 
 ## Release (one file, built by CI)
 
+> Since the Rust port, `release.yml` builds the **Rust** app (it reuses
+> `rust.yml`), see [RUST-PORT.md](RUST-PORT.md). The steps below still hold
+> for the tag; the Python build is checked by `ci.yml` only.
+
 Releases are built by `.github/workflows/release.yml`, not by hand:
 
 1. Make sure CI (`.github/workflows/ci.yml`) is green on `main` — it runs

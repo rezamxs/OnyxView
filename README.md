@@ -104,6 +104,14 @@ CI runs the tests, builds the app on Windows, then starts the built exe in a sel
 
 </details>
 
+## Rust version (in progress)
+
+A Rust port lives in [`rust/`](rust) (egui UI, bundled libVLC 3.0.24, pure-Rust image/HEIC/AVIF/SVG decoding). It ships video and audio support in the zip, so VLC no longer needs to be installed, and its logic is tested against recorded cases from the Python app. CI builds it on Windows (`.github/workflows/rust.yml`) and uploads `OnyxView-rust-win64`; tagged releases are built from it. Stack choices, parity, behaviour changes, manual test steps and the VLC licence note: [docs/RUST-PORT.md](docs/RUST-PORT.md).
+
+```powershell
+cd rust; cargo test; cargo build --release
+```
+
 ## Privacy
 
 OnyxView works entirely offline. It does not connect to the internet, collect usage data or send your files anywhere. It only keeps:
