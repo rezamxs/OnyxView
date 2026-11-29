@@ -9,10 +9,30 @@ pub const MODES: [&str; 3] = ["stretch", "crop", "canvas"];
 
 /// (label, w, h) grouped for the menu: landscape | portrait | square | cinema.
 pub const PRESET_GROUPS: &[&[(&str, i64, i64)]] = &[
-    &[("16:9", 16, 9), ("4:3", 4, 3), ("16:10", 16, 10), ("3:2", 3, 2), ("5:4", 5, 4), ("21:9", 21, 9), ("2:1", 2, 1)],
-    &[("9:16", 9, 16), ("3:4", 3, 4), ("10:16", 10, 16), ("2:3", 2, 3), ("4:5", 4, 5), ("9:21", 9, 21), ("1:2", 1, 2)],
+    &[
+        ("16:9", 16, 9),
+        ("4:3", 4, 3),
+        ("16:10", 16, 10),
+        ("3:2", 3, 2),
+        ("5:4", 5, 4),
+        ("21:9", 21, 9),
+        ("2:1", 2, 1),
+    ],
+    &[
+        ("9:16", 9, 16),
+        ("3:4", 3, 4),
+        ("10:16", 10, 16),
+        ("2:3", 2, 3),
+        ("4:5", 4, 5),
+        ("9:21", 9, 21),
+        ("1:2", 1, 2),
+    ],
     &[("1:1", 1, 1)],
-    &[("1.85:1", 185, 100), ("2.35:1", 235, 100), ("2.39:1", 239, 100)],
+    &[
+        ("1.85:1", 185, 100),
+        ("2.35:1", 235, 100),
+        ("2.39:1", 239, 100),
+    ],
 ];
 
 fn gcd(a: u128, b: u128) -> u128 {
@@ -50,7 +70,11 @@ fn limit_denominator(n0: u128, d0: u128, max_den: u128) -> (u128, u128) {
         (n, d) = (d, n - a * d);
     }
     let k = (max_den - q0) / q1;
-    if 2 * d * (q0 + k * q1) <= d0 { (p1, q1) } else { (p0 + k * p1, q0 + k * q1) }
+    if 2 * d * (q0 + k * q1) <= d0 {
+        (p1, q1)
+    } else {
+        (p0 + k * p1, q0 + k * q1)
+    }
 }
 
 /// '16:9' '16/9' '16x9' '16×9' '1.85' '2.35:1' '۱۶:۹' '1080x1920' -> (w, h).
@@ -138,16 +162,28 @@ pub struct Aspect {
 
 impl Aspect {
     pub fn new(mode: &str, w: i64, h: i64) -> Self {
-        Self { mode: mode.into(), w, h }
+        Self {
+            mode: mode.into(),
+            w,
+            h,
+        }
     }
     pub fn active(&self) -> bool {
         MODES.contains(&self.mode.as_str()) && self.w > 0 && self.h > 0
     }
     pub fn label(&self) -> String {
-        if self.active() { format_ratio(self.w, self.h) } else { String::new() }
+        if self.active() {
+            format_ratio(self.w, self.h)
+        } else {
+            String::new()
+        }
     }
     pub fn to_setting(&self) -> String {
-        if self.active() { format!("{}|{}|{}", self.mode, self.w, self.h) } else { String::new() }
+        if self.active() {
+            format!("{}|{}|{}", self.mode, self.w, self.h)
+        } else {
+            String::new()
+        }
     }
     pub fn from_setting(value: &str) -> Self {
         let parts: Vec<&str> = value.split('|').collect();
@@ -163,6 +199,9 @@ impl Aspect {
     }
 }
 
+/// (x, y, w, h)
+pub type Rect4 = (f32, f32, f32, f32);
+
 /// Where to draw a `vw` x `vh` video inside `area` (x, y, w, h) and which part
 /// of the texture to show: (dest rect, uv rect as (u0, v0, u1, v1)).
 pub fn video_geometry(
@@ -171,7 +210,7 @@ pub fn video_geometry(
     vh: f32,
     aspect: &Aspect,
     fill: bool,
-) -> ((f32, f32, f32, f32), (f32, f32, f32, f32)) {
+) -> (Rect4, Rect4) {
     let (ax, ay, aw, ah) = area;
     let full = (0.0, 0.0, 1.0, 1.0);
     if vw <= 0.0 || vh <= 0.0 || aw <= 0.0 || ah <= 0.0 {
@@ -216,13 +255,19 @@ mod tests {
         let area = (0.0, 0.0, 1600.0, 900.0);
         let a = Aspect::default();
         // a 4:3 video fitted: pillarboxed, whole picture
-        assert_eq!(video_geometry(area, 640.0, 480.0, &a, false), ((200.0, 0.0, 1200.0, 900.0), (0.0, 0.0, 1.0, 1.0)));
+        assert_eq!(
+            video_geometry(area, 640.0, 480.0, &a, false),
+            ((200.0, 0.0, 1200.0, 900.0), (0.0, 0.0, 1.0, 1.0))
+        );
         // filled: covers the window, top and bottom cut
         let (d, uv) = video_geometry(area, 640.0, 480.0, &a, true);
         assert_eq!(d, area);
         assert!((uv.1 - 0.125).abs() < 1e-6 && (uv.3 - 0.875).abs() < 1e-6);
         // stretch to 1:1: square frame, whole (distorted) picture
         let s = Aspect::new("stretch", 1, 1);
-        assert_eq!(video_geometry(area, 640.0, 480.0, &s, true), ((350.0, 0.0, 900.0, 900.0), (0.0, 0.0, 1.0, 1.0)));
+        assert_eq!(
+            video_geometry(area, 640.0, 480.0, &s, true),
+            ((350.0, 0.0, 900.0, 900.0), (0.0, 0.0, 1.0, 1.0))
+        );
     }
 }

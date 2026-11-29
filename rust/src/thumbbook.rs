@@ -80,7 +80,11 @@ impl<T: Clone> ThumbBook<T> {
         let out = self
             .pending
             .iter()
-            .filter_map(|(p, icon)| self.row_of.get(p).map(|&row| (row, p.clone(), icon.clone())))
+            .filter_map(|(p, icon)| {
+                self.row_of
+                    .get(p)
+                    .map(|&row| (row, p.clone(), icon.clone()))
+            })
             .collect();
         self.pending.clear();
         out

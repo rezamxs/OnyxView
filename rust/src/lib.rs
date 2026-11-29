@@ -1,8 +1,15 @@
 //! OnyxView: the pure logic (ported from the Python app and held to its
 //! recorded behaviour in tests/parity.rs) plus the engine and UI modules.
 
+pub mod app;
 pub mod aspect;
+pub mod bidi;
 pub mod i18n;
+pub mod ipc;
+pub mod logging;
 pub mod logic;
+pub mod media;
 pub mod playlist;
+pub mod selftest;
 pub mod thumbbook;
+pub mod vlc;

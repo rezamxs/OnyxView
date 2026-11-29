@@ -10,7 +10,11 @@ pub fn next_unfailed(index: i64, n: usize, failed: &HashSet<usize>) -> Option<us
     if n == 0 {
         return None;
     }
-    let start = if (0..n as i64).contains(&index) { index } else { -1 };
+    let start = if (0..n as i64).contains(&index) {
+        index
+    } else {
+        -1
+    };
     (1..=n as i64)
         .map(|step| (start + step).rem_euclid(n as i64) as usize)
         .find(|c| !failed.contains(c))
@@ -51,10 +55,18 @@ pub struct LaunchBatcher {
 
 impl LaunchBatcher {
     pub fn new(window_s: f64) -> Self {
-        Self { window: window_s.max(0.1), paths: Vec::new(), last: None }
+        Self {
+            window: window_s.max(0.1),
+            paths: Vec::new(),
+            last: None,
+        }
     }
     fn clean(paths: &[String]) -> Vec<String> {
-        paths.iter().filter(|p| !p.trim().is_empty()).cloned().collect()
+        paths
+            .iter()
+            .filter(|p| !p.trim().is_empty())
+            .cloned()
+            .collect()
     }
     pub fn start(&mut self, paths: &[String], now: f64) {
         self.paths = Self::clean(paths);
@@ -100,7 +112,12 @@ pub struct ClickDetector {
 
 impl ClickDetector {
     pub fn new(interval_s: f64) -> Self {
-        Self { interval: interval_s.max(0.1), was_down: false, pending: false, t_first: 0.0 }
+        Self {
+            interval: interval_s.max(0.1),
+            was_down: false,
+            pending: false,
+            t_first: 0.0,
+        }
     }
     pub fn reset(&mut self) {
         self.pending = false;

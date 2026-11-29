@@ -48,7 +48,10 @@ pub const ANIMATED_EXTS: &[&str] = &["gif", "apng"];
 
 /// Python's `Path(p).suffix`: a leading dot alone (".hidden") is no suffix.
 fn ext(path: &Path) -> String {
-    let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
     match name.rfind('.') {
         Some(i) if i > 0 && i + 1 < name.len() => name[i + 1..].to_lowercase(),
         _ => String::new(),
@@ -119,8 +122,15 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// The name shown in the list: exactly as on disk (never digit-converted).
+pub fn display_name(p: &Path) -> String {
+    name_of(p)
+}
+
 fn name_of(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 fn sort_natural(files: &mut [PathBuf]) {
@@ -141,12 +151,18 @@ fn files_in_folder(folder: &Path) -> Vec<PathBuf> {
 }
 
 fn resolved_key(p: &Path) -> String {
-    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().into_owned()
+    std::fs::canonicalize(p)
+        .unwrap_or_else(|_| p.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// How many given FILE inputs are unsupported (for the "skipped" toast).
 pub fn count_unsupported(paths: &[PathBuf]) -> usize {
-    paths.iter().filter(|p| p.is_file() && !is_supported(p)).count()
+    paths
+        .iter()
+        .filter(|p| p.is_file() && !is_supported(p))
+        .count()
 }
 
 /// One playlist from mixed inputs (files and/or folders); see module docs.
@@ -157,7 +173,11 @@ pub fn build_playlist(paths: &[PathBuf]) -> Vec<PathBuf> {
         let only = files[0];
         return match only.parent() {
             Some(parent) if is_supported(only) => {
-                files_in_folder(if parent.as_os_str().is_empty() { Path::new(".") } else { parent })
+                files_in_folder(if parent.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    parent
+                })
             }
             _ => Vec::new(),
         };
