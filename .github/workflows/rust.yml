@@ -80,65 +80,9 @@ jobs:
             "### Skipped sample formats: $((Get-Content $skipped) -join '; ')" >> $env:GITHUB_STEP_SUMMARY
           } else { "All optional sample formats were made." }
 
-      # Diagnostics: hardware decoders one at a time on two clips (the runner has no GPU)
-      - name: "Diagnostics: hardware decoding any"
-        continue-on-error: true
-        env:
-          ONYXVIEW_VLC_ARGS: --aout=adummy
-          ONYXVIEW_HW: any
-        run: |
-          $report = Join-Path $PWD "hw-any.json"
-          $env:ONYXVIEW_SELFTEST = $report
-          $m = Join-Path $PWD 'selftest-media'
-          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$m\clip.mp4`" `"$m\clip-4k.mp4`"" -PassThru
-          $null = $p.Handle
-          if (-not $p.WaitForExit(120000)) { $p.Kill() }
-          "exit code $($p.ExitCode)"
-          if (Test-Path $report) { Get-Content $report -Raw }
-          $log = Join-Path $env:LOCALAPPDATA "OnyxView\onyxview.log"
-          if (Test-Path $log) { Get-Content $log -Tail 6 }
-          if ($p.ExitCode -ne 0) { throw "hw any: exit code $($p.ExitCode)" }
-
-      - name: "Diagnostics: hardware decoding d3d11va"
-        continue-on-error: true
-        env:
-          ONYXVIEW_VLC_ARGS: --aout=adummy
-          ONYXVIEW_HW: d3d11va
-        run: |
-          $report = Join-Path $PWD "hw-d3d11va.json"
-          $env:ONYXVIEW_SELFTEST = $report
-          $m = Join-Path $PWD 'selftest-media'
-          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$m\clip.mp4`" `"$m\clip-4k.mp4`"" -PassThru
-          $null = $p.Handle
-          if (-not $p.WaitForExit(120000)) { $p.Kill() }
-          "exit code $($p.ExitCode)"
-          if (Test-Path $report) { Get-Content $report -Raw }
-          $log = Join-Path $env:LOCALAPPDATA "OnyxView\onyxview.log"
-          if (Test-Path $log) { Get-Content $log -Tail 6 }
-          if ($p.ExitCode -ne 0) { throw "hw d3d11va: exit code $($p.ExitCode)" }
-
-      - name: "Diagnostics: hardware decoding dxva2"
-        continue-on-error: true
-        env:
-          ONYXVIEW_VLC_ARGS: --aout=adummy
-          ONYXVIEW_HW: dxva2
-        run: |
-          $report = Join-Path $PWD "hw-dxva2.json"
-          $env:ONYXVIEW_SELFTEST = $report
-          $m = Join-Path $PWD 'selftest-media'
-          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$m\clip.mp4`" `"$m\clip-4k.mp4`"" -PassThru
-          $null = $p.Handle
-          if (-not $p.WaitForExit(120000)) { $p.Kill() }
-          "exit code $($p.ExitCode)"
-          if (Test-Path $report) { Get-Content $report -Raw }
-          $log = Join-Path $env:LOCALAPPDATA "OnyxView\onyxview.log"
-          if (Test-Path $log) { Get-Content $log -Tail 6 }
-          if ($p.ExitCode -ne 0) { throw "hw dxva2: exit code $($p.ExitCode)" }
-
       - name: Self-test of the built app (headless decode + playback)
         env:
           ONYXVIEW_VLC_ARGS: --aout=adummy
-          ONYXVIEW_HW: none
         run: |
           $report = Join-Path $PWD "selftest-report.json"
           $env:ONYXVIEW_SELFTEST = $report
@@ -156,7 +100,6 @@ jobs:
       - name: GUI smoke test (window opens, draws video frames, closes)
         env:
           ONYXVIEW_VLC_ARGS: --aout=adummy
-          ONYXVIEW_HW: none
           ONYXVIEW_SMOKE_SECONDS: "8"
         run: |
           $report = Join-Path $PWD "smoke-report.json"

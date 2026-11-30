@@ -59,7 +59,9 @@ def main(out: Path) -> None:
     a2 = ["-f", "lavfi", "-i", "sine=frequency=880:duration=2"]
     v4k = ["-f", "lavfi", "-i", "testsrc2=duration=1:size=3840x2160:rate=25"]
     optional = {
-        "clip.ts": [v + a + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "mp2"]],
+        # 5 s: libVLC drops the first frames of a TS as late, a 2 s file shows none
+        "clip.ts": [["-f", "lavfi", "-i", "testsrc=duration=5:size=320x240:rate=25",
+                     "-f", "lavfi", "-i", "sine=duration=5"] + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "mp2"]],
         "clip.wmv": [v + a + ["-c:v", "wmv2", "-c:a", "wmav2"]],
         "clip.rmvb": [v + a + ["-c:v", "rv20", "-c:a", "ac3", "-f", "rm"]],
         "clip-hevc10.mkv": [v + ["-c:v", "libx265", "-pix_fmt", "yuv420p10le", "-x265-params", "log-level=error"]],

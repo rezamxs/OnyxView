@@ -40,7 +40,7 @@ unchanged; `release.yml` now builds the Rust app.
 Cost: libVLC's plugin folder is bigger than a minimal libmpv, and frames go
 decoder -> RAM -> GPU texture. Frames arrive at the video's own size, up to
 the GPU's largest texture (1280 px in light mode, below); hardware decoding
-(DXVA2 / D3D11VA) copies its surfaces back to RAM through VLC's `d3d9` /
+(DXVA2) copies its surfaces back to RAM through VLC's `d3d9` /
 `d3d11` surface converters, which `package.ps1` ships.
 
 ## Parity with the Python app
@@ -93,8 +93,12 @@ frost blur), `app/playback.rs` (track cycling).
   10 s, or the last 20 s / 5 %; forgotten when a file plays to the end.
 - **Media keys** Play/Pause, Stop, Next, Previous while the window has focus
   (no Windows media overlay/SMTC).
-- **Hardware decoding** (`--avcodec-hw=any`, Settings toggle, on by default);
-  when a file fails with it, the app retries once in software.
+- **Hardware decoding** (Settings toggle, on by default): `:avcodec-hw=dxva2`;
+  when a file fails with it, the app retries once in software. Not `any`:
+  CI showed libVLC 3.0.24's D3D11VA path crashing the process (access
+  violation on a 4K H.264 clip) with our vmem output, while DXVA2 decoded
+  and copied frames back correctly. `ONYXVIEW_HW=<d3d11va|any|none>`
+  overrides the decoder for diagnostics.
 - **Light mode** (Settings: Auto / Always / Off): libVLC statistics are on;
   in Auto, after a 2 s warm-up, if 12+ frames **and** 20 %+ of frames were
   dropped within 5 s, the video reopens at the same position with cheaper
@@ -230,10 +234,11 @@ work continues on the branch, no new PR opened). Local check: `cargo check -j 1`
 | 4 | Audio track menu + B | done |
 | 5 | Resume (`resume.rs`) | done |
 | 6 | Media keys | done |
-| 7 | HW decode + retry, native frames, RGBA, stats, auto light mode (`lightmode.rs`) | done; **CI self-test crashed (0xC0000005) after `broken.mp4` with hw=any — investigating** |
+| 7 | HW decode + retry, native frames, RGBA, stats, auto light mode (`lightmode.rs`) | done; hw uses DXVA2 (D3D11VA crashed on CI, see Features) |
 | 8 | `make_samples.py` formats + self-test checks | done; all formats encoded on CI (no SKIPPED.txt) |
 | 9 | `app/` split + unit tests | done |
 | 10 | Docs + licensing note | done |
 
-Next step for a fresh run: read the newest Rust CI job log for the
-`self-test:` lines in `onyxview.log`, fix the crash, iterate until green.
+Next step for a fresh run: check the newest Rust CI run is green; if not,
+read the job log (self-test report and the `self-test:` lines of
+`onyxview.log`).

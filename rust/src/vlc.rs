@@ -26,7 +26,7 @@ pub struct OpenOpts {
     pub subs: Vec<PathBuf>,
     /// e.g. "Windows-1256" for legacy text subtitles
     pub sub_encoding: Option<&'static str>,
-    /// hardware decoding (DXVA2 / D3D11VA), libVLC copies frames back to RAM
+    /// hardware decoding (DXVA2), libVLC copies frames back to RAM
     pub hw: bool,
     /// cheaper decoding for slow PCs (skip loop filter, hurry up, drop frames)
     pub light: bool,
@@ -325,9 +325,10 @@ impl Engine {
                 errmsg(&self.f)
             ));
         }
-        // ONYXVIEW_HW (diagnostics): the decoder to use instead of "any"
+        // DXVA2, not "any": libVLC 3's D3D11VA path crashed (access violation)
+        // with our vmem output on CI. ONYXVIEW_HW overrides it for diagnostics.
         let hw = match o.hw {
-            true => std::env::var("ONYXVIEW_HW").unwrap_or_else(|_| "any".into()),
+            true => std::env::var("ONYXVIEW_HW").unwrap_or_else(|_| "dxva2".into()),
             false => "none".into(),
         };
         let mut opts = vec![format!(":avcodec-hw={hw}")];
