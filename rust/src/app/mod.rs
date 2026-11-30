@@ -1,0 +1,465 @@
+//! The window: one mixed playlist (photos, GIFs, video, audio) with a sidebar,
+//! a toolbar and a floating control bar, ported from `onyxview/app.py`.
+
+use std::collections::{HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use eframe::egui::{
+    self, Align, Align2, Color32, ColorImage, FontId, Key, Layout, Modifiers, Pos2, Rect, Sense,
+    TextureHandle, TextureOptions, Ui, Vec2, ViewportCommand, WidgetText, pos2, vec2,
+};
+
+use crate::aspect::{self, Aspect};
+use crate::bidi;
+use crate::i18n::{Lang, digits, tr};
+use crate::logic::{self, AttemptGate, Click, ClickDetector, LaunchBatcher};
+use crate::media::{self, Decoded};
+use crate::playlist::{self, Kind};
+use crate::theme::{self, ACCENT};
+use crate::thumbbook::ThumbBook;
+use crate::vlc::{self, Engine};
+
+mod controls;
+mod media_view;
+mod overlays;
+mod playback;
+mod sidebar;
+mod toolbar;
+mod workers;
+
+use workers::{Icons, Loader, Thumbs};
+
+pub const SPEED_STEPS: [f32; 9] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
+const THUMB_PX: u32 = 48;
+const IDLE_HIDE_S: f64 = 3.0;
+const FAIL_ADVANCE_S: f64 = 0.7;
+const TOAST_S: f64 = 3.5;
+const OPEN_DEBOUNCE_S: f64 = 0.2;
+
+/// What the user chose and expects back next time (eframe storage).
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Prefs {
+    pub lang: Lang,
+    pub volume: i32,
+    pub muted: bool,
+    pub looping: bool,
+    pub auto_hide: bool,
+    pub show_bar: bool,
+    pub video_fill: bool,
+    pub aspect_remember: bool,
+    pub aspect: Aspect,
+    pub custom_ratio: String,
+    pub show_sidebar: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            lang: Lang::En,
+            volume: 85,
+            muted: false,
+            looping: false,
+            auto_hide: true,
+            show_bar: true,
+            video_fill: true,
+            aspect_remember: false,
+            aspect: Aspect::default(),
+            custom_ratio: String::new(),
+            show_sidebar: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fit {
+    Window,
+    Width,
+    Actual,
+}
+
+enum View {
+    Welcome,
+    Loading,
+    Image {
+        tex: TextureHandle,
+        size: [usize; 2],
+    },
+    Anim {
+        frames: Vec<(TextureHandle, Duration)>,
+        size: [usize; 2],
+        idx: usize,
+        next_at: f64,
+        playing: bool,
+    },
+    Media {
+        kind: Kind,
+    },
+    Error(String),
+}
+
+pub struct SmokeTest {
+    pub report: PathBuf,
+    pub after_s: f64,
+    pub renderer: &'static str,
+}
+
+pub struct OnyxApp {
+    prefs: Prefs,
+    playlist: Vec<PathBuf>,
+    index: Option<usize>,
+    failed: HashSet<usize>,
+    attempts: AttemptGate,
+    advance_at: Option<(f64, u64)>,
+    view: View,
+    // photo view
+    zoom: f32,
+    fit: Fit,
+    rotation: u32,
+    pan: Vec2,
+    tall: bool,
+    sized_index: Option<usize>,
+    // video / audio
+    engine: Option<Result<Engine, String>>,
+    media_active: bool,
+    /// a frame was shown or time advanced since this file started
+    media_progress: bool,
+    video_tex: Option<TextureHandle>,
+    video_size: [usize; 2],
+    /// the picture's real shape (frames can come padded, see Engine::source_size)
+    video_aspect: (u32, u32),
+    speed_idx: usize,
+    seek_drag: Option<f32>,
+    // workers
+    loader: Loader,
+    thumbs: Thumbs,
+    book: ThumbBook<TextureHandle>,
+    ipc_rx: Receiver<Vec<String>>,
+    batcher: LaunchBatcher,
+    pending_open: Option<(f64, Vec<String>)>,
+    // chrome
+    icons: Icons,
+    toast: Option<(String, f64)>,
+    last_activity: f64,
+    controls_hidden: bool,
+    fullscreen: bool,
+    auto_fs: bool,
+    info_chip: bool,
+    clicks: ClickDetector,
+    sidebar_focus: bool,
+    sidebar_sel: usize,
+    scroll_to_current: bool,
+    format_window: bool,
+    custom_mode: Option<&'static str>,
+    custom_text: String,
+    max_tex: u32,
+    smoke: Option<SmokeTest>,
+    ctx: egui::Context,
+}
+
+impl OnyxApp {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        initial: Vec<String>,
+        ipc_rx: Receiver<Vec<String>>,
+        smoke: Option<SmokeTest>,
+    ) -> Self {
+        let ctx = cc.egui_ctx.clone();
+        install_fonts(&ctx);
+        theme::apply(&ctx);
+        ctx.send_viewport_cmd(ViewportCommand::SetTheme(egui::SystemTheme::Dark));
+        let prefs: Prefs = cc
+            .storage
+            .and_then(|s| eframe::get_value(s, "prefs"))
+            .unwrap_or_default();
+        let now = ctx.input(|i| i.time);
+        let mut batcher = LaunchBatcher::new(1.5);
+        batcher.start(&initial, now);
+        let mut app = Self {
+            prefs,
+            playlist: Vec::new(),
+            index: None,
+            failed: HashSet::new(),
+            attempts: AttemptGate::default(),
+            advance_at: None,
+            view: View::Welcome,
+            zoom: 1.0,
+            fit: Fit::Window,
+            rotation: 0,
+            pan: Vec2::ZERO,
+            tall: false,
+            sized_index: None,
+            engine: None,
+            media_active: false,
+            media_progress: false,
+            video_tex: None,
+            video_size: [0, 0],
+            video_aspect: (0, 0),
+            speed_idx: 3,
+            seek_drag: None,
+            loader: Loader::new(ctx.clone()),
+            thumbs: Thumbs::new(ctx.clone()),
+            book: ThumbBook::new(600),
+            ipc_rx,
+            batcher,
+            pending_open: None,
+            icons: Icons::load(&ctx),
+            toast: None,
+            last_activity: now,
+            controls_hidden: false,
+            fullscreen: false,
+            auto_fs: false,
+            info_chip: false,
+            clicks: ClickDetector::new(0.5),
+            sidebar_focus: false,
+            sidebar_sel: 0,
+            scroll_to_current: false,
+            format_window: false,
+            custom_mode: None,
+            custom_text: String::new(),
+            max_tex: 8192,
+            smoke,
+            ctx: ctx.clone(),
+        };
+        if !app.prefs.aspect_remember {
+            app.prefs.aspect = Aspect::default();
+        }
+        if !initial.is_empty() {
+            app.open_paths(&initial);
+        }
+        app
+    }
+
+    pub(super) fn t(&self, key: &'static str) -> &'static str {
+        tr(self.prefs.lang, key)
+    }
+
+    /// Text that may be Persian: laid out in visual order.
+    pub(super) fn text(&self, s: &str, size: f32, color: Color32) -> WidgetText {
+        bidi::job(s, FontId::proportional(size), color).into()
+    }
+
+    pub(super) fn kind(&self) -> Option<Kind> {
+        self.index
+            .and_then(|i| self.playlist.get(i))
+            .map(|p| playlist::classify(p))
+    }
+
+    pub(super) fn update_title(&self, ctx: &egui::Context) {
+        let app = tr(self.prefs.lang, "appName");
+        let title = match self.index.and_then(|i| self.playlist.get(i)) {
+            Some(p) => format!("{} — {app}", playlist_name(p)),
+            None => app.to_string(),
+        };
+        ctx.send_viewport_cmd(ViewportCommand::Title(title));
+    }
+
+    pub(super) fn smoke_check(&mut self, ctx: &egui::Context, now: f64) {
+        let Some(s) = &self.smoke else { return };
+        if now < s.after_s {
+            ctx.request_repaint_after(Duration::from_millis(200));
+            return;
+        }
+        let view = match &self.view {
+            View::Welcome => "welcome",
+            View::Loading => "loading",
+            View::Image { .. } => "image",
+            View::Anim { .. } => "animated",
+            View::Media { kind: Kind::Audio } => "audio",
+            View::Media { .. } => "video",
+            View::Error(_) => "error",
+        };
+        let mut failed: Vec<usize> = self.failed.iter().copied().collect();
+        failed.sort_unstable();
+        let report = serde_json::json!({
+            "renderer": s.renderer,
+            "playlist": self.playlist.iter().map(|p| playlist_name(p)).collect::<Vec<_>>(),
+            "index": self.index,
+            "failed": failed,
+            "view": view,
+            "video_frame": self.video_size,
+            "dark_theme": theme::is_dark(ctx),
+            "button_fill": format!("{:?}", theme::button_fill(ctx).to_array()),
+            "vlc": match &self.engine { Some(Ok(_)) => "ok".to_string(), Some(Err(e)) => e.clone(), None => "not started".into() },
+        });
+        let _ = std::fs::write(
+            &s.report,
+            serde_json::to_string_pretty(&report).unwrap_or_default(),
+        );
+        self.smoke = None;
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+}
+
+/// Mouse-wheel movement this frame (+ = away from the user).
+fn wheel_y(ctx: &egui::Context) -> f32 {
+    ctx.input(|i| {
+        i.raw
+            .events
+            .iter()
+            .map(|e| {
+                if let egui::Event::MouseWheel { delta, .. } = e {
+                    delta.y
+                } else {
+                    0.0
+                }
+            })
+            .sum()
+    })
+}
+
+fn playlist_name(p: &Path) -> String {
+    playlist::display_name(p)
+}
+
+/// "1:05" / "1:02:03", Persian digits in fa (`_refresh_time_label`).
+pub fn fmt_time(ms: i64, hours: bool, lang: Lang) -> String {
+    if ms < 0 {
+        return tr(lang, "unknownTime").into();
+    }
+    let s = ms / 1000;
+    let (h, m, sec) = (s / 3600, (s / 60) % 60, s % 60);
+    let text = if hours {
+        format!("{h}:{m:02}:{sec:02}")
+    } else {
+        format!("{}:{sec:02}", s / 60)
+    };
+    digits(lang, &text)
+}
+
+fn install_fonts(ctx: &egui::Context) {
+    let mut defs = egui::FontDefinitions::default();
+    defs.font_data.insert(
+        "vazirmatn".into(),
+        Arc::new(egui::FontData::from_static(include_bytes!(
+            "../../assets/Vazirmatn-Regular.ttf"
+        ))),
+    );
+    for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        defs.families.entry(fam.clone()).or_default().insert(
+            if fam == egui::FontFamily::Proportional {
+                0
+            } else {
+                1
+            },
+            "vazirmatn".into(),
+        );
+    }
+    ctx.set_fonts(defs);
+}
+
+impl eframe::App for OnyxApp {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let _ = frame;
+        let ctx = ui.ctx().clone();
+        let now = ctx.input(|i| i.time);
+        self.max_tex = ctx.input(|i| i.max_texture_side) as u32;
+        let before = (self.index, self.prefs.lang);
+        self.shortcuts(&ctx, now);
+        self.poll(&ctx, now);
+
+        // activity: any pointer movement or key shows the controls again
+        let active = ctx.input(|i| {
+            i.pointer.delta() != Vec2::ZERO || !i.events.is_empty() || i.pointer.any_down()
+        });
+        if active {
+            self.last_activity = now;
+        }
+        let idle = now - self.last_activity >= IDLE_HIDE_S;
+        let hide = self.prefs.auto_hide && self.index.is_some() && idle;
+        if hide
+            && !self.controls_hidden
+            && self.kind() == Some(Kind::Video)
+            && self.is_playing()
+            && !self.fullscreen
+        {
+            // a running film takes the whole screen while the user watches
+            let inside = ctx.input(|i| i.focused && i.pointer.hover_pos().is_some());
+            if inside {
+                self.auto_fs = true;
+                self.fullscreen = true;
+                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
+            }
+        }
+        if self.auto_fs
+            && self.fullscreen
+            && !self.is_playing()
+            && matches!(self.view, View::Media { .. })
+        {
+            self.exit_fullscreen(); // pause / end returns to the window
+        }
+        self.controls_hidden = hide;
+        if self.prefs.auto_hide && self.index.is_some() && !idle {
+            ctx.request_repaint_after(Duration::from_secs_f64(
+                IDLE_HIDE_S - (now - self.last_activity) + 0.05,
+            ));
+        }
+
+        let show_toolbar = !self.fullscreen && !self.controls_hidden;
+        if show_toolbar {
+            egui::Panel::top("toolbar").show(ui, |ui| {
+                ui.add_space(4.0);
+                self.toolbar(ui, &ctx);
+                ui.add_space(4.0);
+            });
+        }
+        if self.prefs.show_sidebar && !self.fullscreen {
+            // the sidebar stays on the right in both languages (as in Python)
+            egui::Panel::right("sidebar")
+                .resizable(true)
+                .default_size(240.0)
+                .show(ui, |ui| self.sidebar(ui));
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(Color32::from_rgb(8, 8, 11)))
+            .show(ui, |ui| {
+                let area = ui.max_rect();
+                self.media_area(ui, &ctx, now);
+                let show_bar = self.prefs.show_bar && !self.controls_hidden && self.index.is_some();
+                if show_bar {
+                    let bar = self.control_bar(ui, &ctx, now);
+                    if bar.contains(ctx.input(|i| i.pointer.hover_pos().unwrap_or(Pos2::ZERO))) {
+                        self.last_activity = now; // never hide the bar under the cursor
+                    }
+                }
+                self.overlays(&ctx, area);
+            });
+        if self.format_window && self.kind() == Some(Kind::Video) {
+            let mut open = true;
+            egui::Window::new("format")
+                .title_bar(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .open(&mut open)
+                .show(&ctx, |ui| {
+                    self.format_menu(ui);
+                    if ui
+                        .button(self.text(self.t("ratioCancel"), 14.0, Color32::WHITE))
+                        .clicked()
+                    {
+                        self.format_window = false;
+                    }
+                });
+            if !open {
+                self.format_window = false;
+            }
+        }
+        self.custom_ratio_dialog(&ctx);
+        if (self.index, self.prefs.lang) != before {
+            self.update_title(&ctx);
+        }
+        self.smoke_check(&ctx, now);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        eframe::set_value(storage, "prefs", &self.prefs);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.stop_media();
+        self.engine = None; // releases libVLC before the window goes away
+    }
+}

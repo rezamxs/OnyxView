@@ -1,0 +1,89 @@
+//! Toast, info chip and fullscreen handling.
+
+use super::*;
+
+impl OnyxApp {
+    pub(super) fn overlays(&mut self, ctx: &egui::Context, area: Rect) {
+        let lang = self.prefs.lang;
+        if let Some((msg, _)) = &self.toast {
+            let job = bidi::job(msg, FontId::proportional(14.0), Color32::WHITE);
+            egui::Area::new(egui::Id::unique("toast"))
+                .order(egui::Order::Tooltip)
+                .fixed_pos(pos2(area.center().x, area.min.y + 16.0))
+                .pivot(Align2::CENTER_TOP)
+                .show(ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(20, 20, 26, 235))
+                        .corner_radius(10.0)
+                        .inner_margin(10.0)
+                        .show(ui, |ui| {
+                            ui.label(job);
+                        });
+                });
+        }
+        if self.info_chip
+            && let Some(i) = self.index
+        {
+            let path = &self.playlist[i];
+            let mut parts = vec![format!("{} / {}", i + 1, self.playlist.len())];
+            match &self.view {
+                View::Image { size, .. } | View::Anim { size, .. } => {
+                    parts.push(format!("{}×{}", size[0], size[1]))
+                }
+                View::Media { kind: Kind::Video } => {
+                    if let Some(Ok(e)) = &self.engine {
+                        let (w, h) = e.source_size();
+                        if w > 0 {
+                            parts.push(format!("{w}×{h}"));
+                        }
+                    }
+                    if self.prefs.aspect.active() {
+                        parts.push(self.prefs.aspect.label());
+                    }
+                }
+                _ => {}
+            }
+            if let Ok(m) = std::fs::metadata(path) {
+                parts.push(logic::format_bytes(m.len() as i64));
+            }
+            let text = digits(lang, &parts.join(" · "));
+            egui::Area::new(egui::Id::unique("info"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(area.min + vec2(12.0, 12.0))
+                .show(ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(20, 20, 26, 210))
+                        .corner_radius(8.0)
+                        .inner_margin(6.0)
+                        .show(ui, |ui| {
+                            ui.label(bidi::job(
+                                &text,
+                                FontId::proportional(13.0),
+                                Color32::from_gray(230),
+                            ));
+                        });
+                });
+        }
+    }
+
+    pub(super) fn toast(&mut self, msg: String) {
+        let now = self.ctx.input(|i| i.time);
+        self.toast = Some((msg, now + TOAST_S));
+    }
+
+    pub(super) fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
+        if self.fullscreen {
+            self.exit_fullscreen();
+        } else {
+            self.fullscreen = true;
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(true));
+        }
+    }
+
+    pub(super) fn exit_fullscreen(&mut self) {
+        self.fullscreen = false;
+        self.auto_fs = false; // a manual exit cancels auto-fullscreen until the next file
+        self.ctx
+            .send_viewport_cmd(ViewportCommand::Fullscreen(false));
+    }
+}
