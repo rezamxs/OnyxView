@@ -325,7 +325,12 @@ impl Engine {
                 errmsg(&self.f)
             ));
         }
-        let mut opts = vec![format!(":avcodec-hw={}", if o.hw { "any" } else { "none" })];
+        // ONYXVIEW_HW (diagnostics): the decoder to use instead of "any"
+        let hw = match o.hw {
+            true => std::env::var("ONYXVIEW_HW").unwrap_or_else(|_| "any".into()),
+            false => "none".into(),
+        };
+        let mut opts = vec![format!(":avcodec-hw={hw}")];
         if o.start_ms > 0 {
             opts.push(format!(":start-time={:.3}", o.start_ms as f64 / 1000.0));
         }
