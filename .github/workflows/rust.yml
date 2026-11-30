@@ -73,6 +73,12 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install pillow pillow-heif imageio-ffmpeg
           python rust/tools/make_samples.py selftest-media
+          $skipped = "selftest-media\SKIPPED.txt"
+          if (Test-Path $skipped) {
+            "Sample formats this ffmpeg could not encode (not tested):"
+            Get-Content $skipped
+            "### Skipped sample formats: $((Get-Content $skipped) -join '; ')" >> $env:GITHUB_STEP_SUMMARY
+          } else { "All optional sample formats were made." }
 
       - name: Self-test of the built app (headless decode + playback)
         env:

@@ -44,7 +44,8 @@ mod tests {
                 system_theme: Some(system),
                 ..Default::default()
             };
-            let _ = ctx.run_ui(input, |_ui| {});
+            let mut out = ctx.run_ui(input, |_ui| {});
+            out.textures_delta.clear(); // no renderer here to take the font atlas
             assert_eq!(ctx.theme(), Theme::Dark, "system theme {system:?}");
             assert!(is_dark(&ctx), "button fill {:?}", button_fill(&ctx));
         }

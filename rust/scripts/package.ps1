@@ -42,12 +42,27 @@ foreach ($d in $dirs) {
 # single plugins from the other folders
 $single = "access\libfilesystem_plugin.dll", "video_output\libvmem_plugin.dll", "video_filter\libdeinterlace_plugin.dll",
           "video_filter\libtransform_plugin.dll", "video_filter\libblend_plugin.dll", "text_renderer\libfreetype_plugin.dll",
-          "misc\libxml_plugin.dll"
+          "misc\libxml_plugin.dll",
+          # hardware decoding: copy DXVA2 / D3D11VA surfaces back to RAM for vmem
+          "d3d9\libdirect3d9_filters_plugin.dll", "d3d11\libdirect3d11_filters_plugin.dll"
 foreach ($p in $single) {
     $dst = Join-Path $Out "plugins\$(Split-Path -Parent $p)"
     New-Item -ItemType Directory -Force $dst | Out-Null
     Copy-Item (Join-Path $vlc "plugins\$p") $dst
 }
+# Fail the build when a plugin a feature depends on is missing (names as in
+# VLC 3.0.24's win64 plugins\ tree): subtitles (text, ASS, WebVTT, sidecar
+# demux, rendering), the containers of the CI samples, hardware decoding
+# with its surface converters, RGBA conversion and subtitle blending.
+$required = "codec\libsubsdec_plugin.dll", "codec\liblibass_plugin.dll", "codec\libwebvtt_plugin.dll",
+            "text_renderer\libfreetype_plugin.dll", "demux\libsubtitle_plugin.dll", "demux\libmkv_plugin.dll",
+            "demux\libts_plugin.dll", "demux\libasf_plugin.dll", "demux\libreal_plugin.dll",
+            "codec\libavcodec_plugin.dll", "codec\libd3d11va_plugin.dll", "codec\libdxva2_plugin.dll",
+            "d3d9\libdirect3d9_filters_plugin.dll", "d3d11\libdirect3d11_filters_plugin.dll",
+            "video_chroma\libswscale_plugin.dll", "video_filter\libblend_plugin.dll", "video_output\libvmem_plugin.dll"
+$missing = $required | Where-Object { -not (Test-Path (Join-Path $Out "plugins\$_")) }
+if ($missing) { throw "required libVLC plugins missing: $($missing -join ', ')" }
+
 # plugin cache: libVLC starts without scanning every DLL
 & (Join-Path $vlc "vlc-cache-gen.exe") (Join-Path $Out "plugins")
 if ($LASTEXITCODE -ne 0) { throw "vlc-cache-gen failed ($LASTEXITCODE)" }
