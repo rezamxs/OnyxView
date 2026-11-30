@@ -11,5 +11,6 @@ pub mod logic;
 pub mod media;
 pub mod playlist;
 pub mod selftest;
+pub mod theme;
 pub mod thumbbook;
 pub mod vlc;

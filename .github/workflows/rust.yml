@@ -112,6 +112,7 @@ jobs:
           # Opening one file loads its folder; the 2 s clip ends and the app
           # moves on, so check that video frames were drawn, nothing failed,
           # and the app is still showing media (not an error page).
+          if (-not $r.dark_theme) { throw "GUI smoke test: the dark theme is not active (button fill $($r.button_fill)): toolbar buttons would be blank" }
           if ($r.vlc -ne "ok" -or -not $r.video_frame -or $r.view -in "error", "welcome", "loading" -or $r.failed.Count -gt 0) {
             if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
             throw "GUI smoke test failed (view=$($r.view), vlc=$($r.vlc))"

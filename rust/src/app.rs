@@ -18,6 +18,7 @@ use crate::i18n::{Lang, digits, tr};
 use crate::logic::{self, AttemptGate, Click, ClickDetector, LaunchBatcher};
 use crate::media::{self, Decoded};
 use crate::playlist::{self, Kind};
+use crate::theme::{self, ACCENT};
 use crate::thumbbook::ThumbBook;
 use crate::vlc::{self, Engine};
 
@@ -27,7 +28,6 @@ const IDLE_HIDE_S: f64 = 3.0;
 const FAIL_ADVANCE_S: f64 = 0.7;
 const TOAST_S: f64 = 3.5;
 const OPEN_DEBOUNCE_S: f64 = 0.2;
-const ACCENT: Color32 = Color32::from_rgb(56, 189, 248);
 
 /// What the user chose and expects back next time (eframe storage).
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -303,12 +303,7 @@ impl OnyxApp {
     ) -> Self {
         let ctx = cc.egui_ctx.clone();
         install_fonts(&ctx);
-        ctx.set_visuals(egui::Visuals::dark());
-        ctx.all_styles_mut(|s| {
-            s.visuals.panel_fill = Color32::from_rgb(14, 14, 18);
-            s.visuals.window_fill = Color32::from_rgb(24, 24, 30);
-            s.visuals.selection.bg_fill = ACCENT.gamma_multiply(0.45);
-        });
+        theme::apply(&ctx);
         ctx.send_viewport_cmd(ViewportCommand::SetTheme(egui::SystemTheme::Dark));
         let prefs: Prefs = cc
             .storage
@@ -1799,6 +1794,8 @@ impl OnyxApp {
             "failed": failed,
             "view": view,
             "video_frame": self.video_size,
+            "dark_theme": theme::is_dark(ctx),
+            "button_fill": format!("{:?}", theme::button_fill(ctx).to_array()),
             "vlc": match &self.engine { Some(Ok(_)) => "ok".to_string(), Some(Err(e)) => e.clone(), None => "not started".into() },
         });
         let _ = std::fs::write(
