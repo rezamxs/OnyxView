@@ -215,3 +215,25 @@ source (VideoLAN's download server for the pinned version). Keep that file
 when redistributing, and do not drop the written offer/source pointer if the
 plugin set changes. Vazirmatn is under the SIL OFL 1.1
 (`Vazirmatn-OFL.txt`), the Lucide icons under ISC.
+
+## Status of the 2026-11 items
+
+Branch `rust/port` (PR #3 was already merged into `main` on 2026-11-29; this
+work continues on the branch, no new PR opened). Local check: `cargo check -j 1`
+/ clippy clean; tests run on Windows CI (`rust.yml`).
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | Blank toolbar buttons (pin dark theme, unit test, smoke `dark_theme`/`button_fill`) | done, unit test green on CI |
+| 2 | Liquid-glass look (`theme.rs`, frosted backdrop, no Mica) | done, needs a look on real Windows |
+| 3 | Subtitles (`subtitles.rs`, sidecars, Windows-1256, tracks, G/H, V, manual load, package.ps1 plugin check) | done; CI self-test pending |
+| 4 | Audio track menu + B | done |
+| 5 | Resume (`resume.rs`) | done |
+| 6 | Media keys | done |
+| 7 | HW decode + retry, native frames, RGBA, stats, auto light mode (`lightmode.rs`) | done; **CI self-test crashed (0xC0000005) after `broken.mp4` with hw=any — investigating** |
+| 8 | `make_samples.py` formats + self-test checks | done; all formats encoded on CI (no SKIPPED.txt) |
+| 9 | `app/` split + unit tests | done |
+| 10 | Docs + licensing note | done |
+
+Next step for a fresh run: read the newest Rust CI job log for the
+`self-test:` lines in `onyxview.log`, fix the crash, iterate until green.
