@@ -58,6 +58,14 @@ fn try_play(
     opts: &OpenOpts,
 ) -> Result<Played, String> {
     frames.store(0, Ordering::SeqCst);
+    // one line per attempt: a crash inside libVLC leaves the last one in the log
+    log::info!(
+        "self-test: {} (hw {}, light {}, {} subtitle file(s))",
+        path.display(),
+        opts.hw,
+        opts.light,
+        opts.subs.len()
+    );
     engine.play(path, opts)?;
     let start = Instant::now();
     let mut played = false;
@@ -80,6 +88,7 @@ fn try_play(
             _ if (video && got_frame && out.frame.is_some()) || (!video && played) => {
                 // tracks are listed once the demuxer has seen them
                 std::thread::sleep(Duration::from_millis(400));
+                log::info!("self-test: playing, reading tracks");
                 out.audio_tracks = engine.audio_tracks().iter().filter(|t| t.id >= 0).count();
                 out.sub_tracks = engine.sub_tracks().iter().filter(|t| t.id >= 0).count();
                 let (w, h) = engine.source_size();
