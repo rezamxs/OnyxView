@@ -465,6 +465,7 @@ impl OnyxApp {
                     self.backdrop.set(ctx, img, now);
                 }
             }
+            e.attach_subs();
             let (state, (sw, sh), stats) = (e.state(), e.source_size(), e.frame_stats());
             self.media_progress |= self.video_size[0] > 0 || e.time() > 0 || e.length() > 0;
             self.video_aspect = if sw > 0 {

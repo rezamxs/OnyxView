@@ -82,6 +82,9 @@ frost blur), `app/playback.rs` (track cycling).
   fallback cannot be relied on to give; the frost is drawn by the app.
 - **Subtitles**: `name.srt` / `.ass` / `.ssa` / `.vtt` next to the video load
   automatically, then `name.fa.*`; libVLC's own fuzzy autodetect is off.
+  They are attached once playback runs (`libvlc_media_player_add_slave`), not
+  as media slaves before start: CI showed libVLC 3.0.24 ending an MPEG-TS
+  file at once when a subtitle slave was loaded with it.
   Files with a BOM or valid UTF-8 use libVLC's default; anything else is read
   as Windows-1256 (Persian subtitles made on Windows). Embedded tracks,
   "Load subtitle file…" (the video reopens at the same spot), **G / H**
@@ -149,7 +152,8 @@ the subtitle/mkv/ts/asf/real demuxers, avcodec + d3d11va/dxva2 with the
 d3d9/d3d11 surface converters, swscale, blend, vmem).
 
 `rust/tools/make_samples.py` makes the CI media: every image format, mp4,
-webm, mkv, avi, ts, wmv, rmvb (RealVideo 2), HEVC 10-bit, AV1, a 1 s 4K
+webm, mkv, avi, three TS files (H.264 + MP2 alone and with a sidecar
+`.srt`, MPEG-2), wmv, rmvb (RealVideo 2), HEVC 10-bit, AV1, a 1 s 4K
 clip, `tracks.mkv` (2 audio tracks + embedded SRT and ASS) and a
 Windows-1256 `clip.srt` sidecar. Formats the runner's ffmpeg cannot encode
 are written to `SKIPPED.txt`, which CI prints. The self-test checks that

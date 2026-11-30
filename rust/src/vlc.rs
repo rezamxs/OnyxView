@@ -122,7 +122,7 @@ struct Fns {
     video_set_format_callbacks: unsafe extern "C" fn(Inst, Option<FormatCb>, Option<CleanupCb>),
     video_get_size: unsafe extern "C" fn(Inst, c_uint, *mut c_uint, *mut c_uint) -> c_int,
     media_add_option: unsafe extern "C" fn(Inst, *const c_char),
-    media_slaves_add: unsafe extern "C" fn(Inst, c_int, c_uint, *const c_char) -> c_int,
+    mp_add_slave: unsafe extern "C" fn(Inst, c_int, *const c_char, bool) -> c_int,
     media_get_stats: unsafe extern "C" fn(Inst, *mut Stats) -> c_int,
     track_list_release: unsafe extern "C" fn(*mut TrackDesc),
     audio_tracks: unsafe extern "C" fn(Inst) -> *mut TrackDesc,
@@ -165,6 +165,8 @@ pub struct Engine {
     mp: Inst,
     /// the current media (kept for its statistics), null when stopped
     media: Inst,
+    /// subtitle files to attach once playback runs (see attach_subs)
+    pending_subs: Mutex<Vec<PathBuf>>,
     video: Arc<Video>,
     _lib: Library, // keeps the function pointers above valid; dropped last
 }
@@ -229,7 +231,7 @@ impl Engine {
             video_set_format_callbacks: sym!("libvlc_video_set_format_callbacks"),
             video_get_size: sym!("libvlc_video_get_size"),
             media_add_option: sym!("libvlc_media_add_option"),
-            media_slaves_add: sym!("libvlc_media_slaves_add"),
+            mp_add_slave: sym!("libvlc_media_player_add_slave"),
             media_get_stats: sym!("libvlc_media_get_stats"),
             track_list_release: sym!("libvlc_track_description_list_release"),
             audio_tracks: sym!("libvlc_audio_get_track_description"),
@@ -307,6 +309,7 @@ impl Engine {
             inst,
             mp,
             media: std::ptr::null_mut(),
+            pending_subs: Mutex::new(Vec::new()),
             video,
             _lib: lib,
         })
@@ -355,14 +358,7 @@ impl Engine {
             // SAFETY: live media, valid C string (copied by libVLC)
             unsafe { (self.f.media_add_option)(media, opt.as_ptr()) };
         }
-        for (i, sub) in o.subs.iter().enumerate() {
-            let uri = CString::new(crate::subtitles::file_uri(sub)).unwrap_or_default();
-            // type 0 = subtitle; priority 4 (user) for the one to show first
-            // SAFETY: live media, valid C string
-            unsafe {
-                (self.f.media_slaves_add)(media, 0, if i == 0 { 4 } else { 3 }, uri.as_ptr())
-            };
-        }
+        *self.pending_subs.lock() = o.subs.clone();
         // SAFETY: the player takes its own reference; ours is released in stop()
         unsafe { (self.f.mp_set_media)(self.mp, media) };
         self.media = media;
@@ -387,6 +383,7 @@ impl Engine {
             }
         }
         self.media = std::ptr::null_mut();
+        self.pending_subs.lock().clear();
         *self.video.latest.lock() = None;
         *self.video.dims.lock() = (0, 0, 0, 0, 0);
     }
@@ -438,6 +435,21 @@ impl Engine {
     /// The newest frame since the last call, if any.
     pub fn take_frame(&self) -> Option<Frame> {
         self.video.latest.lock().take()
+    }
+    /// Attach the subtitle files of `play` once the file is playing; call it
+    /// while polling. Not as media slaves before start: libVLC 3.0.24 ends an
+    /// MPEG-TS file at once when a subtitle slave is loaded with it (CI).
+    pub fn attach_subs(&self) {
+        if self.state() != State::Playing {
+            return;
+        }
+        let subs = std::mem::take(&mut *self.pending_subs.lock());
+        for (i, sub) in subs.iter().enumerate() {
+            let uri = CString::new(crate::subtitles::file_uri(sub)).unwrap_or_default();
+            // type 0 = subtitle; the first (best) one is shown
+            // SAFETY: live player, valid C string (copied by libVLC)
+            unsafe { (self.f.mp_add_slave)(self.mp, 0, uri.as_ptr(), i == 0) };
+        }
     }
     /// Longest side of the frames of the NEXT video (GPU limit / light mode).
     pub fn set_max_side(&self, px: u32) {

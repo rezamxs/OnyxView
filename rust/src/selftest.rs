@@ -72,6 +72,7 @@ fn try_play(
     let mut out = Played::default();
     while start.elapsed() < Duration::from_secs(15) {
         std::thread::sleep(Duration::from_millis(50));
+        engine.attach_subs();
         let state = engine.state();
         // like the app: time moved, or libVLC knew the length (a fast dummy
         // audio output can finish a short file before the time ever updates)
