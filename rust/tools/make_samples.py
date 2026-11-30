@@ -59,14 +59,11 @@ def main(out: Path) -> None:
     a2 = ["-f", "lavfi", "-i", "sine=frequency=880:duration=2"]
     v4k = ["-f", "lavfi", "-i", "testsrc2=duration=1:size=3840x2160:rate=25"]
     optional = {
-        # 5 s: libVLC drops the first frames of a TS as late, a 2 s file shows none
-        "clip.ts": [["-f", "lavfi", "-i", "testsrc=duration=5:size=320x240:rate=25",
-                     "-f", "lavfi", "-i", "sine=duration=5"] + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "mp2"]],
-        # TS variants (diagnostics): MPEG-2 video, and H.264 without audio
-        "clip-mpeg2.ts": [["-f", "lavfi", "-i", "testsrc=duration=5:size=320x240:rate=25",
-                           "-f", "lavfi", "-i", "sine=duration=5", "-c:v", "mpeg2video", "-c:a", "mp2"]],
-        "clip-noaudio.ts": [["-f", "lavfi", "-i", "testsrc=duration=5:size=320x240:rate=25",
-                             "-c:v", "libx264", "-pix_fmt", "yuv420p"]],
+        # H.264 + MP2 in TS, once alone and once with a sidecar subtitle
+        # (clip-sub.srt); clip.srt belongs to the 2 s clips
+        "clip-h264.ts": [["-f", "lavfi", "-i", "testsrc=duration=5:size=320x240:rate=25", "-f", "lavfi", "-i", "sine=duration=5"] + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "mp2"]],
+        "clip-sub.ts": [["-f", "lavfi", "-i", "testsrc=duration=5:size=320x240:rate=25", "-f", "lavfi", "-i", "sine=duration=5"] + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "mp2"]],
+        "clip-mpeg2.ts": [["-f", "lavfi", "-i", "testsrc=duration=5:size=320x240:rate=25", "-f", "lavfi", "-i", "sine=duration=5"] + ["-c:v", "mpeg2video", "-c:a", "mp2"]],
         "clip.wmv": [v + a + ["-c:v", "wmv2", "-c:a", "wmav2"]],
         "clip.rmvb": [v + a + ["-c:v", "rv20", "-c:a", "ac3", "-f", "rm"]],
         "clip-hevc10.mkv": [v + ["-c:v", "libx265", "-pix_fmt", "yuv420p10le", "-x265-params", "log-level=error"]],
@@ -96,6 +93,7 @@ def main(out: Path) -> None:
     # a Persian sidecar for clip.mp4 in Windows-1256 (no BOM, not UTF-8;
     # Arabic yeh: Windows-1256 has no Persian yeh)
     (out / "clip.srt").write_bytes(srt.format("سلام دنيا").encode("cp1256"))
+    (out / "clip-sub.srt").write_text(srt.format("TS sidecar"), encoding="utf-8")
     rnd = random.Random(1)
     (out / "broken.mp4").write_bytes(bytes(rnd.randrange(256) for _ in range(20000)))
     (out / "broken.jpg").write_bytes(b"not an image")
