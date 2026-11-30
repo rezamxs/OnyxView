@@ -2,22 +2,70 @@
 //! (`libvlc.dll` + `libvlccore.dll` + `plugins\`), so a missing or broken
 //! libVLC only disables video/audio instead of stopping the app.
 //!
-//! Frames come back through libVLC's memory callbacks ("vmem") as RV32 and
-//! are handed to the UI as RGBA; egui scales them on the GPU. The Python app
+//! Frames come back through libVLC's memory callbacks ("vmem") as RGBA at
+//! the video's own size (up to the GPU's largest texture, or 1280 px in
+//! light mode); egui scales them on the GPU. The Python app
 //! embedded libVLC's own child window instead, which swallowed mouse input
 //! and needed cursor polling — drawing the frame ourselves removes that.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use libloading::Library;
 use parking_lot::Mutex;
 use parking_lot::lock_api::RawMutex as _;
 
-/// Frames wider or taller than this are scaled down by libVLC before they
-/// reach us: a 4K frame would be 33 MB per upload. The GPU scales the rest.
-const MAX_FRAME_SIDE: u32 = 1920;
+/// How to open a file (see Engine::play).
+#[derive(Clone, Default)]
+pub struct OpenOpts {
+    /// start here (resume / reopen), 0 = the beginning
+    pub start_ms: i64,
+    /// subtitle files to load, best first (the first one is shown)
+    pub subs: Vec<PathBuf>,
+    /// e.g. "Windows-1256" for legacy text subtitles
+    pub sub_encoding: Option<&'static str>,
+    /// hardware decoding (DXVA2 / D3D11VA), libVLC copies frames back to RAM
+    pub hw: bool,
+    /// cheaper decoding for slow PCs (skip loop filter, hurry up, drop frames)
+    pub light: bool,
+}
+
+/// An audio or subtitle track; id -1 is "off".
+#[derive(Clone, Debug, PartialEq)]
+pub struct Track {
+    pub id: i32,
+    pub name: String,
+}
+
+#[repr(C)]
+struct TrackDesc {
+    id: c_int,
+    name: *mut c_char,
+    next: *mut TrackDesc,
+}
+
+/// libvlc_media_stats_t (libVLC 3)
+#[repr(C)]
+#[derive(Default)]
+struct Stats {
+    read_bytes: c_int,
+    input_bitrate: f32,
+    demux_read_bytes: c_int,
+    demux_bitrate: f32,
+    demux_corrupted: c_int,
+    demux_discontinuity: c_int,
+    decoded_video: c_int,
+    decoded_audio: c_int,
+    displayed_pictures: c_int,
+    lost_pictures: c_int,
+    played_abuffers: c_int,
+    lost_abuffers: c_int,
+    sent_packets: c_int,
+    sent_bytes: c_int,
+    send_bitrate: f32,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -73,6 +121,18 @@ struct Fns {
     ),
     video_set_format_callbacks: unsafe extern "C" fn(Inst, Option<FormatCb>, Option<CleanupCb>),
     video_get_size: unsafe extern "C" fn(Inst, c_uint, *mut c_uint, *mut c_uint) -> c_int,
+    media_add_option: unsafe extern "C" fn(Inst, *const c_char),
+    media_slaves_add: unsafe extern "C" fn(Inst, c_int, c_uint, *const c_char) -> c_int,
+    media_get_stats: unsafe extern "C" fn(Inst, *mut Stats) -> c_int,
+    track_list_release: unsafe extern "C" fn(*mut TrackDesc),
+    audio_tracks: unsafe extern "C" fn(Inst) -> *mut TrackDesc,
+    audio_get_track: unsafe extern "C" fn(Inst) -> c_int,
+    audio_set_track: unsafe extern "C" fn(Inst, c_int) -> c_int,
+    spu_tracks: unsafe extern "C" fn(Inst) -> *mut TrackDesc,
+    spu_get: unsafe extern "C" fn(Inst) -> c_int,
+    spu_set: unsafe extern "C" fn(Inst, c_int) -> c_int,
+    spu_get_delay: unsafe extern "C" fn(Inst) -> i64,
+    spu_set_delay: unsafe extern "C" fn(Inst, i64) -> c_int,
 }
 
 /// The latest decoded frame, RGBA, for the UI thread.
@@ -91,6 +151,8 @@ struct Video {
     /// (frame width, height, pitch in bytes, source width, source height)
     dims: Mutex<(u32, u32, u32, u32, u32)>,
     latest: Mutex<Option<Frame>>,
+    /// longest frame side libVLC may deliver (read when a video starts)
+    max_side: AtomicU32,
     on_frame: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -101,6 +163,8 @@ pub struct Engine {
     f: Fns,
     inst: Inst,
     mp: Inst,
+    /// the current media (kept for its statistics), null when stopped
+    media: Inst,
     video: Arc<Video>,
     _lib: Library, // keeps the function pointers above valid; dropped last
 }
@@ -164,15 +228,30 @@ impl Engine {
             video_set_callbacks: sym!("libvlc_video_set_callbacks"),
             video_set_format_callbacks: sym!("libvlc_video_set_format_callbacks"),
             video_get_size: sym!("libvlc_video_get_size"),
+            media_add_option: sym!("libvlc_media_add_option"),
+            media_slaves_add: sym!("libvlc_media_slaves_add"),
+            media_get_stats: sym!("libvlc_media_get_stats"),
+            track_list_release: sym!("libvlc_track_description_list_release"),
+            audio_tracks: sym!("libvlc_audio_get_track_description"),
+            audio_get_track: sym!("libvlc_audio_get_track"),
+            audio_set_track: sym!("libvlc_audio_set_track"),
+            spu_tracks: sym!("libvlc_video_get_spu_description"),
+            spu_get: sym!("libvlc_video_get_spu"),
+            spu_set: sym!("libvlc_video_set_spu"),
+            spu_get_delay: sym!("libvlc_video_get_spu_delay"),
+            spu_set_delay: sym!("libvlc_video_set_spu_delay"),
         };
         // The lean option set first; the bare one if this build rejects an option.
+        // --stats feeds the frame-drop watch (light mode); subtitles next to
+        // the video are found by subtitles.rs, not by libVLC's fuzzy match.
         // ONYXVIEW_VLC_ARGS adds options for diagnostics (CI: --aout=adummy, no sound card).
         let extra = std::env::var("ONYXVIEW_VLC_ARGS").unwrap_or_default();
         let mut inst = std::ptr::null_mut();
         for opts in [
             &[
                 "--no-video-title-show",
-                "--no-stats",
+                "--stats",
+                "--no-sub-autodetect-file",
                 "--no-snapshot-preview",
                 "--no-osd",
                 "--quiet",
@@ -213,6 +292,7 @@ impl Engine {
             buf: std::cell::UnsafeCell::new(Vec::new()),
             dims: Mutex::new((0, 0, 0, 0, 0)),
             latest: Mutex::new(None),
+            max_side: AtomicU32::new(8192),
             on_frame: Box::new(on_frame),
         });
         let opaque = Arc::as_ptr(&video) as *mut c_void;
@@ -226,13 +306,14 @@ impl Engine {
             f,
             inst,
             mp,
+            media: std::ptr::null_mut(),
             video,
             _lib: lib,
         })
     }
 
     /// Start playing `path` (replaces the current media).
-    pub fn play(&mut self, path: &Path) -> Result<(), String> {
+    pub fn play(&mut self, path: &Path, o: &OpenOpts) -> Result<(), String> {
         self.stop();
         let c = CString::new(path.to_string_lossy().as_bytes())
             .map_err(|_| "path contains NUL".to_string())?;
@@ -244,11 +325,41 @@ impl Engine {
                 errmsg(&self.f)
             ));
         }
-        // SAFETY: the player keeps its own reference to media
-        unsafe {
-            (self.f.mp_set_media)(self.mp, media);
-            (self.f.media_release)(media);
+        let mut opts = vec![format!(":avcodec-hw={}", if o.hw { "any" } else { "none" })];
+        if o.start_ms > 0 {
+            opts.push(format!(":start-time={:.3}", o.start_ms as f64 / 1000.0));
         }
+        if o.light {
+            opts.extend(
+                [
+                    ":avcodec-skiploopfilter=4",
+                    ":avcodec-hurry-up",
+                    ":avcodec-fast",
+                    ":drop-late-frames",
+                    ":skip-frames",
+                ]
+                .map(String::from),
+            );
+        }
+        if let Some(enc) = o.sub_encoding {
+            opts.push(format!(":subsdec-encoding={enc}"));
+        }
+        for opt in opts {
+            let opt = CString::new(opt).unwrap_or_default();
+            // SAFETY: live media, valid C string (copied by libVLC)
+            unsafe { (self.f.media_add_option)(media, opt.as_ptr()) };
+        }
+        for (i, sub) in o.subs.iter().enumerate() {
+            let uri = CString::new(crate::subtitles::file_uri(sub)).unwrap_or_default();
+            // type 0 = subtitle; priority 4 (user) for the one to show first
+            // SAFETY: live media, valid C string
+            unsafe {
+                (self.f.media_slaves_add)(media, 0, if i == 0 { 4 } else { 3 }, uri.as_ptr())
+            };
+        }
+        // SAFETY: the player takes its own reference; ours is released in stop()
+        unsafe { (self.f.mp_set_media)(self.mp, media) };
+        self.media = media;
         // SAFETY: live player
         if unsafe { (self.f.mp_play)(self.mp) } != 0 {
             return Err(format!(
@@ -265,7 +376,11 @@ impl Engine {
         unsafe {
             (self.f.mp_stop)(self.mp);
             (self.f.mp_set_media)(self.mp, std::ptr::null_mut());
+            if !self.media.is_null() {
+                (self.f.media_release)(self.media);
+            }
         }
+        self.media = std::ptr::null_mut();
         *self.video.latest.lock() = None;
         *self.video.dims.lock() = (0, 0, 0, 0, 0);
     }
@@ -318,6 +433,76 @@ impl Engine {
     pub fn take_frame(&self) -> Option<Frame> {
         self.video.latest.lock().take()
     }
+    /// Longest side of the frames of the NEXT video (GPU limit / light mode).
+    pub fn set_max_side(&self, px: u32) {
+        self.video.max_side.store(px.max(64), Ordering::Relaxed);
+    }
+    /// (displayed, lost) pictures of the current media, from libVLC's stats.
+    pub fn frame_stats(&self) -> Option<(i64, i64)> {
+        if self.media.is_null() {
+            return None;
+        }
+        let mut st = Stats::default();
+        // SAFETY: live media, valid out-pointer of libVLC 3's stats layout
+        (unsafe { (self.f.media_get_stats)(self.media, &mut st) } != 0)
+            .then_some((st.displayed_pictures as i64, st.lost_pictures as i64))
+    }
+    pub fn audio_tracks(&self) -> Vec<Track> {
+        // SAFETY: live player; the list is released by tracks()
+        self.tracks(unsafe { (self.f.audio_tracks)(self.mp) })
+    }
+    pub fn audio_track(&self) -> i32 {
+        // SAFETY: live player
+        unsafe { (self.f.audio_get_track)(self.mp) }
+    }
+    pub fn set_audio_track(&self, id: i32) {
+        // SAFETY: live player
+        unsafe { (self.f.audio_set_track)(self.mp, id) };
+    }
+    pub fn sub_tracks(&self) -> Vec<Track> {
+        // SAFETY: live player; the list is released by tracks()
+        self.tracks(unsafe { (self.f.spu_tracks)(self.mp) })
+    }
+    pub fn sub_track(&self) -> i32 {
+        // SAFETY: live player
+        unsafe { (self.f.spu_get)(self.mp) }
+    }
+    pub fn set_sub_track(&self, id: i32) {
+        // SAFETY: live player
+        unsafe { (self.f.spu_set)(self.mp, id) };
+    }
+    /// Subtitle delay in ms (+ = later).
+    pub fn sub_delay(&self) -> i64 {
+        // SAFETY: live player
+        (unsafe { (self.f.spu_get_delay)(self.mp) }) / 1000
+    }
+    pub fn set_sub_delay(&self, ms: i64) {
+        // SAFETY: live player
+        unsafe { (self.f.spu_set_delay)(self.mp, ms * 1000) };
+    }
+    fn tracks(&self, list: *mut TrackDesc) -> Vec<Track> {
+        let mut out = Vec::new();
+        let mut p = list;
+        while !p.is_null() {
+            // SAFETY: a node of libVLC's list, valid until it is released below
+            let d = unsafe { &*p };
+            let name = if d.name.is_null() {
+                format!("#{}", d.id)
+            } else {
+                // SAFETY: non-null, NUL-terminated
+                unsafe { CStr::from_ptr(d.name) }
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            out.push(Track { id: d.id, name });
+            p = d.next;
+        }
+        if !list.is_null() {
+            // SAFETY: the list head libVLC returned, released once
+            unsafe { (self.f.track_list_release)(list) };
+        }
+        out
+    }
     /// The video's own size in pixels, (0, 0) until its output exists.
     /// Frames may arrive at another size (vmem reports the decoder's padded
     /// height, e.g. 640x386 for 640x360): draw them with THIS aspect.
@@ -338,6 +523,9 @@ impl Drop for Engine {
         // it; then player and instance are released exactly once.
         unsafe {
             (self.f.mp_stop)(self.mp);
+            if !self.media.is_null() {
+                (self.f.media_release)(self.media);
+            }
             (self.f.mp_release)(self.mp);
             (self.f.release)(self.inst);
         }
@@ -355,7 +543,7 @@ fn errmsg(f: &Fns) -> String {
     }
 }
 
-/// libVLC asks which format to deliver: RV32 at most MAX_FRAME_SIDE a side.
+/// libVLC asks which format to deliver: RGBA, at most `max_side` a side.
 unsafe extern "C" fn cb_format(
     opaque: *mut *mut c_void,
     chroma: *mut c_char,
@@ -368,12 +556,13 @@ unsafe extern "C" fn cb_format(
     unsafe {
         let video = &*(*opaque as *const Video);
         let (sw, sh) = (*width, *height);
-        let scale = (MAX_FRAME_SIDE as f64 / sw.max(sh).max(1) as f64).min(1.0);
+        let max_side = video.max_side.load(Ordering::Relaxed);
+        let scale = (max_side as f64 / sw.max(sh).max(1) as f64).min(1.0);
         let (w, h) = (
             ((sw as f64 * scale) as u32).max(2) & !1,
             ((sh as f64 * scale) as u32).max(2) & !1,
         );
-        std::ptr::copy_nonoverlapping(c"RV32".as_ptr(), chroma, 4);
+        std::ptr::copy_nonoverlapping(c"RGBA".as_ptr(), chroma, 4);
         *width = w;
         *height = h;
         let pitch = (w * 4 + 31) & !31;
@@ -424,13 +613,9 @@ unsafe extern "C" fn cb_display(opaque: *mut c_void, _pic: *mut c_void) {
     for y in 0..h as usize {
         let row = &bytes[y * pitch as usize..][..w as usize * 4];
         let dst_row = &mut rgba[y * w as usize * 4..][..w as usize * 4];
-        for (dst, src) in dst_row
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .zip(row.as_chunks::<4>().0)
-        {
-            *dst = [src[2], src[1], src[0], 255]; // RV32 is B, G, R, X in memory
+        dst_row.copy_from_slice(row);
+        for px in dst_row.as_chunks_mut::<4>().0 {
+            px[3] = 255; // opaque, whatever the converter left in alpha
         }
     }
     // SAFETY: paired with the lock above

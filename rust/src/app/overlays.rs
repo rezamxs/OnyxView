@@ -86,4 +86,43 @@ impl OnyxApp {
         self.ctx
             .send_viewport_cmd(ViewportCommand::Fullscreen(false));
     }
+
+    /// Settings: hardware decoding and light mode (applied to the next file).
+    pub(super) fn settings_window(&mut self, ctx: &egui::Context) {
+        if !self.settings_open {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new(self.text(self.t("settings"), 15.0, Color32::WHITE))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                let hw = self.text(self.t("hwDecode"), 14.0, Color32::WHITE);
+                ui.checkbox(&mut self.prefs.hw_decode, hw);
+                ui.add_space(6.0);
+                ui.label(self.text(self.t("lightMode"), 14.0, Color32::WHITE));
+                ui.horizontal(|ui| {
+                    for (v, key) in [
+                        (LightPref::Auto, "lightAuto"),
+                        (LightPref::Always, "lightAlways"),
+                        (LightPref::Off, "lightOff"),
+                    ] {
+                        let label = self.text(self.t(key), 14.0, Color32::WHITE);
+                        ui.radio_value(&mut self.prefs.light, v, label);
+                    }
+                });
+                ui.add_space(6.0);
+                if ui
+                    .button(self.text(self.t("close"), 14.0, Color32::WHITE))
+                    .clicked()
+                {
+                    self.settings_open = false;
+                }
+            });
+        if !open {
+            self.settings_open = false;
+        }
+    }
 }

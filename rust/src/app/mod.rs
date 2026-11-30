@@ -15,12 +15,15 @@ use eframe::egui::{
 use crate::aspect::{self, Aspect};
 use crate::bidi;
 use crate::i18n::{Lang, digits, tr};
+use crate::lightmode::{self, DropWatch, LightPref};
 use crate::logic::{self, AttemptGate, Click, ClickDetector, LaunchBatcher};
 use crate::media::{self, Decoded};
 use crate::playlist::{self, Kind};
+use crate::resume::ResumeBook;
+use crate::subtitles;
 use crate::theme::{self, ACCENT};
 use crate::thumbbook::ThumbBook;
-use crate::vlc::{self, Engine};
+use crate::vlc::{self, Engine, OpenOpts};
 
 mod controls;
 mod media_view;
@@ -54,6 +57,9 @@ pub struct Prefs {
     pub aspect: Aspect,
     pub custom_ratio: String,
     pub show_sidebar: bool,
+    /// DXVA2 / D3D11VA through libVLC (one software retry when it fails)
+    pub hw_decode: bool,
+    pub light: LightPref,
 }
 
 impl Default for Prefs {
@@ -70,6 +76,8 @@ impl Default for Prefs {
             aspect: Aspect::default(),
             custom_ratio: String::new(),
             show_sidebar: true,
+            hw_decode: true,
+            light: LightPref::Auto,
         }
     }
 }
@@ -133,6 +141,16 @@ pub struct OnyxApp {
     video_aspect: (u32, u32),
     speed_idx: usize,
     seek_drag: Option<f32>,
+    /// the file libVLC is playing and how it was opened
+    media_path: Option<PathBuf>,
+    open: OpenOpts,
+    /// the one software retry after hardware decoding failed was used
+    hw_retried: bool,
+    resume: ResumeBook,
+    drops: DropWatch,
+    /// Auto light mode kicked in: stays on until the app closes
+    light_session: bool,
+    settings_open: bool,
     // workers
     loader: Loader,
     thumbs: Thumbs,
@@ -175,6 +193,10 @@ impl OnyxApp {
             .storage
             .and_then(|s| eframe::get_value(s, "prefs"))
             .unwrap_or_default();
+        let resume: ResumeBook = cc
+            .storage
+            .and_then(|s| eframe::get_value(s, "resume"))
+            .unwrap_or_default();
         let now = ctx.input(|i| i.time);
         let mut batcher = LaunchBatcher::new(1.5);
         batcher.start(&initial, now);
@@ -200,6 +222,13 @@ impl OnyxApp {
             video_aspect: (0, 0),
             speed_idx: 3,
             seek_drag: None,
+            media_path: None,
+            open: OpenOpts::default(),
+            hw_retried: false,
+            resume,
+            drops: DropWatch::default(),
+            light_session: false,
+            settings_open: false,
             loader: Loader::new(ctx.clone()),
             thumbs: Thumbs::new(ctx.clone()),
             book: ThumbBook::new(600),
@@ -448,6 +477,7 @@ impl eframe::App for OnyxApp {
             }
         }
         self.custom_ratio_dialog(&ctx);
+        self.settings_window(&ctx);
         if (self.index, self.prefs.lang) != before {
             self.update_title(&ctx);
         }
@@ -455,7 +485,9 @@ impl eframe::App for OnyxApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.remember_position();
         eframe::set_value(storage, "prefs", &self.prefs);
+        eframe::set_value(storage, "resume", &self.resume);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

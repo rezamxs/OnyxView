@@ -99,7 +99,11 @@ impl OnyxApp {
             if hover && wheel != 0.0 {
                 self.set_volume(self.prefs.volume + if wheel > 0.0 { 5 } else { -5 });
             }
-            resp.context_menu(|ui| self.format_menu(ui));
+            resp.context_menu(|ui| {
+                self.tracks_menu(ui);
+                ui.separator();
+                self.format_menu(ui);
+            });
         }
     }
 

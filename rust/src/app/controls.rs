@@ -153,6 +153,10 @@ impl OnyxApp {
                                     self.set_speed(idx);
                                 }
                             }
+                            if c.volume && self.media_active {
+                                let r = icon_btn(ui, self, "captions", "subtitles");
+                                egui::Popup::menu(&r).show(|ui| self.tracks_menu(ui));
+                            }
                             if c.looping {
                                 let r = icon_btn(ui, self, "repeat", "loop");
                                 if self.prefs.looping {
@@ -299,6 +303,39 @@ impl OnyxApp {
         if pressed(none, Key::A) && kind == Some(Kind::Video) {
             self.format_window = !self.format_window;
         }
+        if kind == Some(Kind::Video) {
+            if pressed(none, Key::B) {
+                self.cycle_audio();
+            }
+            if pressed(none, Key::V) {
+                self.cycle_subs();
+            }
+            if pressed(none, Key::G) {
+                self.sub_delay_by(-100);
+            }
+            if pressed(none, Key::H) {
+                self.sub_delay_by(100);
+            }
+        } else if kind == Some(Kind::Audio) && pressed(none, Key::B) {
+            self.cycle_audio();
+        }
+        // keyboard media keys (while the window has focus; no system media controls)
+        if pressed(none, Key::MediaPlayPause) {
+            self.toggle_play(now);
+        }
+        if pressed(none, Key::MediaStop)
+            && let Some(Ok(e)) = &self.engine
+            && self.media_active
+        {
+            e.set_pause(true);
+            e.set_time(0);
+        }
+        if pressed(none, Key::MediaTrackNext) {
+            self.next_file();
+        }
+        if pressed(none, Key::MediaTrackPrevious) {
+            self.prev_file();
+        }
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -308,6 +345,69 @@ impl OnyxApp {
         });
         if !dropped.is_empty() {
             self.append_paths(dropped);
+        }
+    }
+
+    /// Audio and subtitle tracks (control bar menu and right-click menu).
+    pub(super) fn tracks_menu(&mut self, ui: &mut Ui) {
+        let Some(Ok(e)) = &self.engine else { return };
+        if !self.media_active {
+            return;
+        }
+        let (audio, cur_a) = (e.audio_tracks(), e.audio_track());
+        let video = self.kind() == Some(Kind::Video);
+        let (subs, cur_s) = if video {
+            (e.sub_tracks(), e.sub_track())
+        } else {
+            (Vec::new(), -1)
+        };
+        let (mut pick_a, mut pick_s, mut load) = (None, None, false);
+        ui.menu_button(
+            self.text(self.t("audioTrack"), 14.0, Color32::WHITE),
+            |ui| {
+                for t in audio.iter().filter(|t| t.id >= 0) {
+                    if ui
+                        .radio(t.id == cur_a, self.text(&t.name, 14.0, Color32::WHITE))
+                        .clicked()
+                    {
+                        pick_a = Some(t.id);
+                        ui.close();
+                    }
+                }
+            },
+        );
+        if video {
+            ui.menu_button(self.text(self.t("subtitles"), 14.0, Color32::WHITE), |ui| {
+                for t in &subs {
+                    let name = if t.id < 0 { self.t("subOff") } else { &t.name };
+                    if ui
+                        .radio(t.id == cur_s, self.text(name, 14.0, Color32::WHITE))
+                        .clicked()
+                    {
+                        pick_s = Some(t.id);
+                        ui.close();
+                    }
+                }
+                ui.separator();
+                if ui
+                    .button(self.text(self.t("subLoad"), 14.0, Color32::WHITE))
+                    .clicked()
+                {
+                    load = true;
+                    ui.close();
+                }
+            });
+        }
+        if let Some(Ok(e)) = &self.engine {
+            if let Some(id) = pick_a {
+                e.set_audio_track(id);
+            }
+            if let Some(id) = pick_s {
+                e.set_sub_track(id);
+            }
+        }
+        if load {
+            self.load_subtitle_dialog();
         }
     }
 }

@@ -114,29 +114,102 @@ impl OnyxApp {
     }
 
     pub(super) fn play_media(&mut self, path: &Path, kind: Kind) {
+        let start_ms = self.resume.get(&path.to_string_lossy()).unwrap_or(0);
+        let subs = if kind == Kind::Video {
+            subtitles::sidecars(path)
+        } else {
+            Vec::new()
+        };
+        let sub_encoding = subs.first().and_then(|s| subtitles::file_encoding(s));
+        self.hw_retried = false;
+        self.media_progress = false;
+        self.media_path = Some(path.to_path_buf());
+        let opts = OpenOpts {
+            start_ms,
+            subs,
+            sub_encoding,
+            hw: self.prefs.hw_decode && kind == Kind::Video,
+            light: kind == Kind::Video && self.light_active(),
+        };
+        if self.open_media(opts, kind) && start_ms > 0 {
+            let at = fmt_time(start_ms, start_ms >= 3_600_000, self.prefs.lang);
+            self.toast(self.t("resumedAt").replace("{time}", &at));
+        }
+    }
+
+    /// Light mode: always, or Auto after this session dropped too many frames.
+    pub(super) fn light_active(&self) -> bool {
+        self.prefs.light == LightPref::Always
+            || (self.prefs.light == LightPref::Auto && self.light_session)
+    }
+
+    /// (Re)open `media_path` with `opts`; false when it could not start.
+    fn open_media(&mut self, opts: OpenOpts, kind: Kind) -> bool {
+        let Some(path) = self.media_path.clone() else {
+            return false;
+        };
         let ctx = self.ctx.clone();
-        let (vol, muted) = (self.prefs.volume, self.prefs.muted);
+        let (vol, muted, rate) = (
+            self.prefs.volume,
+            self.prefs.muted,
+            SPEED_STEPS[self.speed_idx],
+        );
+        let max_side = if opts.light {
+            lightmode::LIGHT_MAX_SIDE.min(self.max_tex)
+        } else {
+            self.max_tex
+        };
         let r = self.engine(&ctx).and_then(|e| {
-            e.play(path)?;
+            e.set_max_side(max_side);
+            e.play(&path, &opts)?;
             e.set_volume(vol);
             e.set_mute(muted);
-            e.set_rate(1.0);
+            e.set_rate(rate);
             Ok(())
         });
+        self.open = opts;
+        self.drops.reset();
         match r {
             Ok(()) => {
                 self.media_active = true;
-                self.media_progress = false;
                 self.view = View::Media { kind };
+                true
             }
             Err(e) => {
                 log::warn!("could not play {}: {e}", path.display());
                 self.file_failed(&e);
+                false
             }
         }
     }
 
+    /// Reopen the current file at the current position with changed options
+    /// (light mode, a subtitle file, the software retry).
+    pub(super) fn reopen(&mut self, change: impl FnOnce(&mut OpenOpts)) {
+        let Some(kind) = self.kind() else { return };
+        let pos = match &self.engine {
+            Some(Ok(e)) if self.media_active => e.time(),
+            _ => 0,
+        };
+        let mut opts = self.open.clone();
+        opts.start_ms = pos;
+        change(&mut opts);
+        let progress = self.media_progress;
+        self.open_media(opts, kind);
+        self.media_progress = progress;
+    }
+
+    /// Store where the user is in the current file (resume next time).
+    pub(super) fn remember_position(&mut self) {
+        if let (Some(path), Some(Ok(e)), true) = (&self.media_path, &self.engine, self.media_active)
+        {
+            self.resume
+                .record(&path.to_string_lossy(), e.time(), e.length());
+        }
+    }
+
     pub(super) fn stop_media(&mut self) {
+        self.remember_position();
         if self.media_active
             && let Some(Ok(e)) = self.engine.as_mut()
         {
@@ -174,6 +247,9 @@ impl OnyxApp {
 
     pub(super) fn media_ended(&mut self) {
         self.stop_media();
+        if let Some(p) = &self.media_path {
+            self.resume.forget(&p.to_string_lossy()); // played to the end
+        }
         let Some(idx) = self.index else { return };
         if self.prefs.looping {
             self.play_index(idx);
@@ -378,7 +454,7 @@ impl OnyxApp {
                 }
                 self.video_size = [f.width, f.height];
             }
-            let (state, (sw, sh)) = (e.state(), e.source_size());
+            let (state, (sw, sh), stats) = (e.state(), e.source_size(), e.frame_stats());
             self.media_progress |= self.video_size[0] > 0 || e.time() > 0 || e.length() > 0;
             self.video_aspect = if sw > 0 {
                 (sw, sh)
@@ -388,7 +464,19 @@ impl OnyxApp {
             if self.sized_index != self.index && sw > 0 {
                 self.size_window_to(ctx, [sw as usize, sh as usize]);
             }
+            let dropping = self.kind() == Some(Kind::Video)
+                && self.prefs.light == LightPref::Auto
+                && !self.light_session
+                && stats.is_some_and(|(shown, lost)| self.drops.feed(now, shown, lost));
+            let broken =
+                state == vlc::State::Error || (state == vlc::State::Ended && !self.media_progress);
             match state {
+                // hardware decoding failed: one retry in software
+                _ if broken && self.open.hw && !self.hw_retried => {
+                    log::warn!("hardware decoding failed, retrying in software");
+                    self.hw_retried = true;
+                    self.reopen(|o| o.hw = false);
+                }
                 vlc::State::Error => {
                     let why = "libVLC reported an error".to_string();
                     self.file_failed(&why);
@@ -396,6 +484,12 @@ impl OnyxApp {
                 // libVLC "plays" many broken files to an instant end: that is a failure too
                 vlc::State::Ended if !self.media_progress => {
                     self.file_failed("nothing in the file could be played")
+                }
+                _ if dropping => {
+                    log::warn!("frames dropped: light mode for this session");
+                    self.light_session = true;
+                    self.reopen(|o| o.light = true);
+                    self.toast(self.t("lightOn").to_string());
                 }
                 vlc::State::Ended => self.media_ended(),
                 _ => ctx.request_repaint_after(Duration::from_millis(250)),
@@ -457,5 +551,97 @@ impl OnyxApp {
             .max(vec2(760.0, 460.0))
             .min(monitor * 0.95);
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(target));
+    }
+
+    /// Step to the next audio track (B).
+    pub(super) fn cycle_audio(&mut self) {
+        let Some(Ok(e)) = &self.engine else { return };
+        // id -1 ("Disable") is not a track to cycle to
+        let tracks: Vec<_> = e.audio_tracks().into_iter().filter(|t| t.id >= 0).collect();
+        if tracks.len() < 2 {
+            self.toast(self.t("audioNone").to_string());
+            return;
+        }
+        let t = next_track(&tracks, e.audio_track()).clone();
+        e.set_audio_track(t.id);
+        self.track_toast("audioTrack", &t.name);
+    }
+
+    /// Step to the next subtitle track, "off" included (V).
+    pub(super) fn cycle_subs(&mut self) {
+        let Some(Ok(e)) = &self.engine else { return };
+        let tracks = e.sub_tracks(); // libVLC lists "Disable" (-1) first
+        if tracks.len() < 2 {
+            self.toast(self.t("subNone").to_string());
+            return;
+        }
+        let t = next_track(&tracks, e.sub_track()).clone();
+        e.set_sub_track(t.id);
+        let name = if t.id < 0 {
+            self.t("subOff").to_string()
+        } else {
+            t.name
+        };
+        self.track_toast("subtitles", &name);
+    }
+
+    fn track_toast(&mut self, kind: &'static str, name: &str) {
+        let msg = self
+            .t("trackNow")
+            .replace("{kind}", self.t(kind))
+            .replace("{name}", name);
+        self.toast(msg);
+    }
+
+    /// Subtitles earlier (G, -100 ms) or later (H, +100 ms).
+    pub(super) fn sub_delay_by(&mut self, ms: i64) {
+        let Some(Ok(e)) = &self.engine else { return };
+        let d = e.sub_delay() + ms;
+        e.set_sub_delay(d);
+        let msg = self
+            .t("subDelay")
+            .replace("{ms}", &digits(self.prefs.lang, &format!("{d:+}")));
+        self.toast(msg);
+    }
+
+    /// Pick a subtitle file and show it (the video reopens where it was).
+    pub(super) fn load_subtitle_dialog(&mut self) {
+        let mut dlg = rfd::FileDialog::new()
+            .set_title(self.t("subLoad"))
+            .add_filter("Subtitles", subtitles::SUB_EXTS);
+        if let Some(dir) = self.media_path.as_ref().and_then(|p| p.parent()) {
+            dlg = dlg.set_directory(dir);
+        }
+        let Some(file) = dlg.pick_file() else { return };
+        let enc = subtitles::file_encoding(&file);
+        self.reopen(|o| {
+            o.subs.retain(|s| s != &file);
+            o.subs.insert(0, file);
+            o.sub_encoding = enc;
+        });
+    }
+}
+
+/// The track after `current` (wrapping); the first one when `current` is unknown.
+pub(super) fn next_track(tracks: &[vlc::Track], current: i32) -> &vlc::Track {
+    let i = tracks.iter().position(|t| t.id == current);
+    &tracks[i.map_or(0, |i| (i + 1) % tracks.len())]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cycles_tracks() {
+        let t = |id| vlc::Track {
+            id,
+            name: id.to_string(),
+        };
+        let list = [t(-1), t(3), t(5)];
+        assert_eq!(next_track(&list, -1).id, 3);
+        assert_eq!(next_track(&list, 3).id, 5);
+        assert_eq!(next_track(&list, 5).id, -1);
+        assert_eq!(next_track(&list, 42).id, -1);
     }
 }

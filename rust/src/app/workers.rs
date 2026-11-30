@@ -113,13 +113,29 @@ const ICONS: &[(&str, &[u8])] = icon_files!(
     "image-play",
     "clapperboard",
     "music",
-    "list"
+    "list",
+    "folder-open",
+    "folder",
+    "zoom-in",
+    "zoom-out",
+    "fit",
+    "move-horizontal",
+    "scan",
+    "rotate-ccw",
+    "panel-bottom",
+    "eye-off"
 );
+macro_rules! rust_icon_files {
+    ($($name:literal),*) => { &[$(($name, include_bytes!(concat!("../../assets/icons/", $name, ".svg")))),*] };
+}
+/// Lucide icons the Python app does not have (same ISC licence, same colour).
+const RUST_ICONS: &[(&str, &[u8])] =
+    rust_icon_files!("languages", "settings", "captions", "audio-lines");
 
 impl Icons {
     pub(super) fn load(ctx: &egui::Context) -> Self {
         let mut map = std::collections::HashMap::new();
-        for (name, svg) in ICONS {
+        for (name, svg) in ICONS.iter().chain(RUST_ICONS) {
             let Ok(tree) = resvg::usvg::Tree::from_data(svg, &Default::default()) else {
                 continue;
             };

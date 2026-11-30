@@ -86,6 +86,9 @@ impl OnyxApp {
             {
                 self.prefs.auto_hide = !self.prefs.auto_hide;
             }
+            if btn(ui, self, "tbSettings", "settings").clicked() {
+                self.settings_open = !self.settings_open;
+            }
             if ui
                 .button(self.text(self.t("language"), 14.0, Color32::from_gray(228)))
                 .clicked()

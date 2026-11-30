@@ -122,10 +122,49 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
     ("modeCanvas", "Frame", "قاب"),
 ];
 
+/// Strings only the Rust app has (STRINGS stays identical to the Python app).
+pub const RUST_STRINGS: &[(&str, &str, &str)] = &[
+    ("settings", "Settings", "تنظیمات"),
+    ("tbSettings", "Settings", "تنظیمات"),
+    ("audioTrack", "Audio track", "صدای فیلم"),
+    ("subtitles", "Subtitles", "زیرنویس"),
+    ("subOff", "Off", "خاموش"),
+    ("subLoad", "Load subtitle file…", "باز کردن فایل زیرنویس…"),
+    (
+        "subDelay",
+        "Subtitle delay: {ms} ms",
+        "تأخیر زیرنویس: {ms} میلی‌ثانیه",
+    ),
+    ("subNone", "No subtitles", "زیرنویسی نیست"),
+    ("audioNone", "No other audio track", "صدای دیگری نیست"),
+    ("trackNow", "{kind}: {name}", "{kind}: {name}"),
+    ("resumedAt", "Resumed at {time}", "ادامه از {time}"),
+    (
+        "hwDecode",
+        "Hardware video decoding",
+        "رمزگشایی سخت‌افزاری ویدیو",
+    ),
+    (
+        "lightMode",
+        "Light mode for slow PCs",
+        "حالت سبک برای سیستم‌های کند",
+    ),
+    ("lightAuto", "Auto", "خودکار"),
+    ("lightAlways", "Always", "همیشه"),
+    ("lightOff", "Off", "خاموش"),
+    (
+        "lightOn",
+        "This PC drops frames: switched to light mode for this session",
+        "این سیستم فریم جا می‌اندازد: تا پایان این اجرا حالت سبک روشن شد",
+    ),
+    ("close", "Close", "بستن"),
+];
+
 /// The string for `key`; the key itself if it is unknown (never panics).
 pub fn tr(lang: Lang, key: &str) -> &str {
     STRINGS
         .iter()
+        .chain(RUST_STRINGS)
         .find(|(k, _, _)| *k == key)
         .map(|(_, en, fa)| if lang == Lang::Fa { *fa } else { *en })
         .unwrap_or(key)

@@ -35,7 +35,7 @@ impl Kind {
 
 pub const VIDEO_EXTS: &[&str] = &[
     "mp4", "mkv", "avi", "mov", "webm", "wmv", "flv", "m4v", "mpg", "mpeg", "ts", "m2ts", "3gp",
-    "ogv",
+    "ogv", "rm", "rmvb",
 ];
 pub const AUDIO_EXTS: &[&str] = &[
     "mp3", "wav", "flac", "aac", "m4a", "ogg", "oga", "opus", "wma", "amr", "aiff",

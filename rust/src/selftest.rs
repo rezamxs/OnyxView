@@ -3,7 +3,8 @@
 //! and plays every video/audio file of the folder through the shipped
 //! decoders and the bundled libVLC, writes a JSON report and exits
 //! (0 = all good). Files named `broken*` must FAIL cleanly; all others must
-//! work. Never used by a normal launch.
+//! work. Video frames must arrive as full-size, non-flat RGBA; see
+//! `check_media` for the per-file checks. Never used by a normal launch.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -13,9 +14,39 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
+use crate::lightmode;
 use crate::media;
 use crate::playlist::{self, Kind};
-use crate::vlc::{Engine, State};
+use crate::subtitles;
+use crate::vlc::{Engine, Frame, OpenOpts, State};
+
+/// What one playback showed.
+#[derive(Default)]
+struct Played {
+    detail: String,
+    /// (width, height) of the last RGBA frame
+    frame: Option<(usize, usize)>,
+    audio_tracks: usize,
+    sub_tracks: usize,
+}
+
+/// A frame that is the right size for its buffer and not one flat colour.
+fn check_frame(f: &Frame) -> Result<(), String> {
+    if f.width == 0 || f.height == 0 || f.rgba.len() != f.width * f.height * 4 {
+        return Err(format!(
+            "bad RGBA frame {}x{} ({} bytes)",
+            f.width,
+            f.height,
+            f.rgba.len()
+        ));
+    }
+    let px = f.rgba.as_chunks::<4>().0;
+    let first = px[0];
+    if px.iter().all(|p| *p == first) {
+        return Err(format!("flat frame {}x{} ({first:?})", f.width, f.height));
+    }
+    Ok(())
+}
 
 /// Play `path` until a frame (video) or playback (audio) shows it works, or
 /// libVLC reports an error / an end without anything played.
@@ -24,44 +55,130 @@ fn try_play(
     frames: &AtomicUsize,
     path: &Path,
     video: bool,
-) -> Result<String, String> {
+    opts: &OpenOpts,
+) -> Result<Played, String> {
     frames.store(0, Ordering::SeqCst);
-    engine.play(path)?;
+    engine.play(path, opts)?;
     let start = Instant::now();
     let mut played = false;
+    let mut out = Played::default();
     while start.elapsed() < Duration::from_secs(15) {
         std::thread::sleep(Duration::from_millis(50));
         let state = engine.state();
         // like the app: time moved, or libVLC knew the length (a fast dummy
         // audio output can finish a short file before the time ever updates)
         played |= engine.time() > 0 || engine.length() > 0;
+        if let Some(f) = engine.take_frame() {
+            check_frame(&f)?;
+            out.frame = Some((f.width, f.height));
+        }
         let got_frame = frames.load(Ordering::SeqCst) > 0;
         match state {
             State::Error => return Err("libVLC reported an error".into()),
             State::Ended if video && !got_frame => return Err("ended without a frame".into()),
             State::Ended if !played && !video => return Err("ended without playing".into()),
-            _ if (video && got_frame) || (!video && played) => {
+            _ if (video && got_frame && out.frame.is_some()) || (!video && played) => {
+                // tracks are listed once the demuxer has seen them
+                std::thread::sleep(Duration::from_millis(400));
+                out.audio_tracks = engine.audio_tracks().iter().filter(|t| t.id >= 0).count();
+                out.sub_tracks = engine.sub_tracks().iter().filter(|t| t.id >= 0).count();
                 let (w, h) = engine.source_size();
                 engine.stop();
-                return Ok(if video {
+                out.detail = if video {
                     format!("{w}x{h}, {} frame(s)", frames.load(Ordering::SeqCst))
                 } else {
                     "playing".into()
-                });
+                };
+                return Ok(out);
             }
             State::Ended => break,
             _ => {}
         }
     }
     engine.stop();
-    if played {
-        Ok("played".into())
+    if played && !video {
+        out.detail = "played".into();
+        Ok(out)
     } else {
         Err(format!(
             "no playback within 15 s (state {:?})",
             engine.state()
         ))
     }
+}
+
+/// Play one video/audio file the way the app opens it and check what the
+/// file name promises: `tracks*` has 2+ audio and 2+ subtitle tracks, a
+/// sidecar subtitle shows up as a track, `*4k*` is delivered at its own size
+/// and again at most 1280 px in light mode.
+fn check_media(
+    engine: &mut Engine,
+    frames: &AtomicUsize,
+    path: &Path,
+    video: bool,
+) -> Result<String, String> {
+    let name = playlist::display_name(path).to_lowercase();
+    let subs = if video {
+        subtitles::sidecars(path)
+    } else {
+        Vec::new()
+    };
+    let mut opts = OpenOpts {
+        sub_encoding: subs.first().and_then(|s| subtitles::file_encoding(s)),
+        subs: subs.clone(),
+        hw: video,
+        ..Default::default()
+    };
+    engine.set_max_side(8192);
+    let p = match try_play(engine, frames, path, video, &opts) {
+        Ok(p) => p,
+        Err(e) if opts.hw => {
+            // the app's rule: one retry in software
+            log::warn!("{name}: hardware decoding failed ({e}), retrying in software");
+            opts.hw = false;
+            try_play(engine, frames, path, video, &opts)?
+        }
+        Err(e) => return Err(e),
+    };
+    let mut detail = p.detail.clone();
+    if !subs.is_empty() {
+        let names: Vec<String> = subs.iter().map(|s| playlist::display_name(s)).collect();
+        detail += &format!(", sidecars {names:?}");
+        if p.sub_tracks == 0 {
+            return Err(format!("sidecar subtitles {names:?} were not loaded"));
+        }
+    }
+    if name.starts_with("tracks") {
+        detail += &format!(
+            ", {} audio / {} subtitle tracks",
+            p.audio_tracks, p.sub_tracks
+        );
+        if p.audio_tracks < 2 || p.sub_tracks < 2 {
+            return Err(format!(
+                "expected 2+ audio and 2+ subtitle tracks, got {} / {}",
+                p.audio_tracks, p.sub_tracks
+            ));
+        }
+    }
+    if let Some((w, h)) = p.frame {
+        detail += &format!(", RGBA {w}x{h}");
+    }
+    if video && name.contains("4k") {
+        if p.frame.is_none_or(|(w, _)| w < 3000) {
+            return Err(format!("4K frames came scaled down: {:?}", p.frame));
+        }
+        engine.set_max_side(lightmode::LIGHT_MAX_SIDE);
+        opts.light = true;
+        let light = try_play(engine, frames, path, video, &opts)?;
+        match light.frame {
+            Some((w, h)) if w.max(h) <= lightmode::LIGHT_MAX_SIDE as usize => {
+                detail += &format!(", light mode {w}x{h}")
+            }
+            f => return Err(format!("light mode frame not capped: {f:?}")),
+        }
+        engine.set_max_side(8192);
+    }
+    Ok(detail)
 }
 
 pub fn run(args: &[String], report: &Path) -> ExitCode {
@@ -92,7 +209,7 @@ pub fn run(args: &[String], report: &Path) -> ExitCode {
                 })
             }
             Kind::Video | Kind::Audio => match engine.as_mut() {
-                Ok(e) => try_play(e, &frames, path, kind == Kind::Video),
+                Ok(e) => check_media(e, &frames, path, kind == Kind::Video),
                 Err(e) => Err(e.clone()),
             },
             Kind::Unsupported => continue,
