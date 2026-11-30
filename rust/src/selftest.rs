@@ -83,7 +83,14 @@ fn try_play(
         let got_frame = frames.load(Ordering::SeqCst) > 0;
         match state {
             State::Error => return Err("libVLC reported an error".into()),
-            State::Ended if video && !got_frame => return Err("ended without a frame".into()),
+            State::Ended if video && !got_frame => {
+                return Err(format!(
+                    "ended without a frame (length {} ms, time {} ms, displayed/lost {:?})",
+                    engine.length(),
+                    engine.time(),
+                    engine.frame_stats()
+                ));
+            }
             State::Ended if !played && !video => return Err("ended without playing".into()),
             _ if (video && got_frame && out.frame.is_some()) || (!video && played) => {
                 // tracks are listed once the demuxer has seen them

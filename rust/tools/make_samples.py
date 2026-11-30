@@ -62,6 +62,11 @@ def main(out: Path) -> None:
         # 5 s: libVLC drops the first frames of a TS as late, a 2 s file shows none
         "clip.ts": [["-f", "lavfi", "-i", "testsrc=duration=5:size=320x240:rate=25",
                      "-f", "lavfi", "-i", "sine=duration=5"] + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "mp2"]],
+        # TS variants (diagnostics): MPEG-2 video, and H.264 without audio
+        "clip-mpeg2.ts": [["-f", "lavfi", "-i", "testsrc=duration=5:size=320x240:rate=25",
+                           "-f", "lavfi", "-i", "sine=duration=5", "-c:v", "mpeg2video", "-c:a", "mp2"]],
+        "clip-noaudio.ts": [["-f", "lavfi", "-i", "testsrc=duration=5:size=320x240:rate=25",
+                             "-c:v", "libx264", "-pix_fmt", "yuv420p"]],
         "clip.wmv": [v + a + ["-c:v", "wmv2", "-c:a", "wmav2"]],
         "clip.rmvb": [v + a + ["-c:v", "rv20", "-c:a", "ac3", "-f", "rm"]],
         "clip-hevc10.mkv": [v + ["-c:v", "libx265", "-pix_fmt", "yuv420p10le", "-x265-params", "log-level=error"]],

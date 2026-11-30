@@ -80,19 +80,6 @@ jobs:
             "### Skipped sample formats: $((Get-Content $skipped) -join '; ')" >> $env:GITHUB_STEP_SUMMARY
           } else { "All optional sample formats were made." }
 
-      - name: "Diagnostics: libVLC log for the TS sample"
-        continue-on-error: true
-        env:
-          ONYXVIEW_VLC_ARGS: --aout=adummy --file-logging --logfile=${{ github.workspace }}\vlc-ts.log --log-verbose=2
-        run: |
-          $env:ONYXVIEW_SELFTEST = Join-Path $PWD "ts.json"
-          $m = Join-Path $PWD 'selftest-media'
-          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$m\clip.ts`" `"$m\tone.mp3`"" -PassThru
-          $null = $p.Handle
-          if (-not $p.WaitForExit(60000)) { $p.Kill() }
-          Get-Content ts.json -Raw
-          if (Test-Path vlc-ts.log) { Get-Content vlc-ts.log | Select-String -Pattern "error|warning|ts|vmem|decoder|late|drop" | Select-Object -Last 120 } else { "no libVLC log" }
-
       - name: Self-test of the built app (headless decode + playback)
         env:
           ONYXVIEW_VLC_ARGS: --aout=adummy
