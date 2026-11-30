@@ -112,6 +112,8 @@ A Rust port lives in [`rust/`](rust) (egui UI, bundled libVLC 3.0.24, pure-Rust 
 cd rust; cargo test; cargo build --release
 ```
 
+**Licensing of the Rust build:** OnyxView's own code is MIT. The zip also carries VideoLAN's unmodified libVLC 3.0.24; `libvlc.dll`/`libvlccore.dll` are LGPL-2.1+, and several bundled VLC plugins are GPL-2.0+, so treat the distributed zip as GPL-2.0+ for those parts. Keep `THIRD-PARTY.txt` (with the pinned source link) and `libvlc-COPYING.txt` when you redistribute it.
+
 ## Privacy
 
 OnyxView works entirely offline. It does not connect to the internet, collect usage data or send your files anywhere. It only keeps:

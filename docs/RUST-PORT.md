@@ -21,7 +21,7 @@ unchanged; `release.yml` now builds the Rust app.
 - **Proven in this app.** The Python app already used libVLC; its failure
   handling (repeat-failure gate, `failover.py`) and the aspect modes were
   written against libVLC's behaviour and are ported one to one.
-- **Frames through memory callbacks.** libVLC's `vmem` callbacks hand us RV32
+- **Frames through memory callbacks.** libVLC's `vmem` callbacks hand us RGBA
   frames that egui draws itself. That removes the Python app's embedded child
   window, which swallowed mouse input and needed cursor polling. libmpv's
   equivalent (render API) needs an OpenGL context shared with the UI, which
@@ -37,9 +37,11 @@ unchanged; `release.yml` now builds the Rust app.
 - **Loaded at run time.** A missing or broken libVLC disables video/audio
   with a message instead of stopping the app (images keep working).
 
-Cost: libVLC's plugin folder is bigger than a minimal libmpv, and decoding
-goes CPU -> RAM -> GPU texture (frames are capped at 1920 px on the long side
-by libVLC, the GPU scales the rest).
+Cost: libVLC's plugin folder is bigger than a minimal libmpv, and frames go
+decoder -> RAM -> GPU texture. Frames arrive at the video's own size, up to
+the GPU's largest texture (1280 px in light mode, below); hardware decoding
+(DXVA2 / D3D11VA) copies its surfaces back to RAM through VLC's `d3d9` /
+`d3d11` surface converters, which `package.ps1` ships.
 
 ## Parity with the Python app
 
@@ -59,7 +61,46 @@ replays every case against the Rust code (`cargo test`).
 | small helpers (`format_bytes`, `controls_for_kind`, `fit_size`, Persian digits, ...) | `logic.rs`, `i18n.rs` | 37 | `small_helpers_match_python` |
 | `i18n.py` strings | `i18n.rs` (generated, same keys/text) | — | — |
 | `selftest.py` | `selftest.rs` | — | CI self-test of the built exe |
-| `app.py` UI | `app.rs` | — | GUI smoke run in CI + manual test below |
+| `app.py` UI | `app/` (`mod`, `playback`, `toolbar`, `sidebar`, `controls`, `media_view`, `overlays`, `workers`) | — | GUI smoke run in CI + manual test below |
+
+Rust-only modules with their own unit tests: `subtitles.rs` (sidecar
+ranking, encoding detection, slave URIs), `resume.rs`, `lightmode.rs` (the
+frame-drop rule), `theme.rs` (dark theme under a light Windows theme, the
+frost blur), `app/playback.rs` (track cycling).
+
+## Features beyond the Python app
+
+- **Look ("liquid glass")**: a floating translucent toolbar over the picture
+  (icon + label; icons only when the window is narrower than ~980 px;
+  Persian runs right to left), a glass sidebar card, pill buttons with thin
+  light rims and soft shadows, and a glass control bar, toast and info chip.
+  Over a video or photo each panel shows a blurred, downscaled copy of the
+  picture behind it, refreshed at most every 0.15 s (not in light mode).
+  The app always uses its dark theme, also when Windows is set to light
+  (that used to draw white buttons under light icons). **No Mica/Acrylic**:
+  real window blur needs a transparent window, which the wgpu DirectX 12
+  fallback cannot be relied on to give; the frost is drawn by the app.
+- **Subtitles**: `name.srt` / `.ass` / `.ssa` / `.vtt` next to the video load
+  automatically, then `name.fa.*`; libVLC's own fuzzy autodetect is off.
+  Files with a BOM or valid UTF-8 use libVLC's default; anything else is read
+  as Windows-1256 (Persian subtitles made on Windows). Embedded tracks,
+  "Load subtitle file…" (the video reopens at the same spot), **G / H**
+  delay -/+100 ms, **V** cycles tracks (incl. off). Menus: the captions
+  button in the control bar and the right-click menu.
+- **Audio tracks**: same menus, **B** cycles.
+- **Resume**: video/audio reopens where you left it (`:start-time`, "Resumed
+  at" toast). Up to 500 files; not for files under 60 s, positions under
+  10 s, or the last 20 s / 5 %; forgotten when a file plays to the end.
+- **Media keys** Play/Pause, Stop, Next, Previous while the window has focus
+  (no Windows media overlay/SMTC).
+- **Hardware decoding** (`--avcodec-hw=any`, Settings toggle, on by default);
+  when a file fails with it, the app retries once in software.
+- **Light mode** (Settings: Auto / Always / Off): libVLC statistics are on;
+  in Auto, after a 2 s warm-up, if 12+ frames **and** 20 %+ of frames were
+  dropped within 5 s, the video reopens at the same position with cheaper
+  decoding (skip loop filter, hurry-up, fast, drop late frames) and frames
+  capped at 1280 px, for the rest of the session, with a one-time notice.
+- `.rm` / `.rmvb` are opened as video.
 
 ## Behaviour changes
 
@@ -75,6 +116,8 @@ replays every case against the Rust code (`cargo test`).
   `QSettings`.
 - **Persian text** inside one line is reordered by `bidi.rs`; long RTL text
   is not wrapped (UI strings are short).
+- New settings (Settings button in the toolbar): hardware decoding and
+  light mode; resume positions are kept in eframe storage (`resume` key).
 - New diagnostic variables: `ONYXVIEW_VLC_ARGS` (extra libVLC options, CI
   uses `--aout=adummy`), `ONYXVIEW_RENDERER=wgpu` (skip OpenGL),
   `ONYXVIEW_SMOKE=<report.json>` + `ONYXVIEW_SMOKE_SECONDS` (GUI smoke run:
@@ -96,7 +139,21 @@ verifies the pinned sha256, copies `libvlc.dll`, `libvlccore.dll` and the
 trimmed `plugins\`, regenerates the plugin cache and writes
 `THIRD-PARTY.txt`. CI (`.github/workflows/rust.yml`) does all of this, then
 runs the headless self-test and the GUI smoke run, prints the unpacked and
-zip size, and uploads `OnyxView-rust-win64` (the zip). A `v*` tag runs the
+zip size, and uploads `OnyxView-rust-win64` (the zip). `package.ps1` fails
+when a plugin a feature needs is missing (subsdec, libass, freetype, webvtt,
+the subtitle/mkv/ts/asf/real demuxers, avcodec + d3d11va/dxva2 with the
+d3d9/d3d11 surface converters, swscale, blend, vmem).
+
+`rust/tools/make_samples.py` makes the CI media: every image format, mp4,
+webm, mkv, avi, ts, wmv, rmvb (RealVideo 2), HEVC 10-bit, AV1, a 1 s 4K
+clip, `tracks.mkv` (2 audio tracks + embedded SRT and ASS) and a
+Windows-1256 `clip.srt` sidecar. Formats the runner's ffmpeg cannot encode
+are written to `SKIPPED.txt`, which CI prints. The self-test checks that
+video frames arrive as RGBA of the right size and are not one flat colour,
+that `tracks*` files show 2+ audio and 2+ subtitle tracks, that sidecar
+subtitles become a track, and replays `*4k*` files in light mode (≤1280 px).
+The GUI smoke report also has `dark_theme` / `button_fill`; CI fails when
+the dark theme is not active. A `v*` tag runs the
 same workflow from `release.yml` and attaches `OnyxView-<version>-win64.zip`
 to the release.
 
@@ -121,6 +178,31 @@ to the release.
    still starts.
 9. Check the size: compare the unzipped folder and zip with the numbers the
    CI job summary prints.
+10. Set Windows to **light** app mode (Settings -> Personalization ->
+    Colors): toolbar and control-bar buttons still show their icons and
+    labels on dark glass.
+11. Glass: play a bright video and open a photo; the toolbar, control bar,
+    toast (e.g. press V) and info chip (I) show a soft blurred copy of the
+    picture behind them. Narrow the window below ~980 px: toolbar shows
+    icons only, tooltips still name each button. Switch to Persian: the
+    toolbar runs right to left.
+12. Subtitles: put `film.srt` (UTF-8) and `film.fa.srt` (Windows-1256,
+    e.g. saved by Notepad as "ANSI" on a Persian system) next to
+    `film.mkv`; Persian text renders correctly. V cycles tracks, G/H shift
+    the delay (toast shows ms), "Load subtitle file…" from the captions
+    button reopens at the same spot. An `.ass` file keeps its styling.
+13. Audio tracks: a file with two audio tracks; B and the menu switch them.
+14. Resume: play a long video to the middle, close the app, reopen the
+    file: "Resumed at" toast and the same position. Play a file to the end:
+    next time it starts at 0.
+15. Media keys on the keyboard (Play/Pause, Stop, Next, Previous) with the
+    window focused.
+16. Hardware decoding: a 4K HEVC / H.264 file plays with low CPU (Task
+    Manager -> GPU "Video Decode"). Turn the Settings toggle off: next file
+    decodes in software.
+17. Light mode: on a slow PC (or Settings -> Light mode -> Always) a 4K
+    file plays smoothly; in Auto a one-time notice appears when it switches.
+18. Formats: ts, wmv, rmvb, HEVC 10-bit and AV1 files play.
 
 ## Licences
 

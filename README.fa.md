@@ -121,6 +121,8 @@ CI تست‌ها را اجرا می‌کند، برنامه را روی ویند
 cd rust; cargo test; cargo build --release
 ```
 
+**مجوز نسخه‌ی Rust:** کد خود اونیکس‌ویو با مجوز MIT است. داخل zip نسخه‌ی دست‌نخورده‌ی libVLC 3.0.24 از VideoLAN هم هست؛ `libvlc.dll` و `libvlccore.dll` با مجوز LGPL-2.1+ هستند و چند افزونه‌ی VLC داخل بسته GPL-2.0+ هستند، پس zip منتشرشده برای آن بخش‌ها GPL-2.0+ حساب می‌شود. هنگام بازنشر، فایل‌های `THIRD-PARTY.txt` (با پیوند منبع) و `libvlc-COPYING.txt` را نگه دارید.
+
 <div dir="rtl">
 
 ## حریم خصوصی
