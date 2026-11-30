@@ -8,6 +8,7 @@ impl OnyxApp {
         let lang = self.prefs.lang;
         let area = ui.max_rect();
         let width = (area.width() - 32.0).clamp(200.0, 900.0);
+        let bd = std::mem::take(&mut self.backdrop);
         let r = egui::Area::new(egui::Id::unique("controls"))
             .fixed_pos(pos2(
                 area.center().x - width / 2.0,
@@ -15,196 +16,186 @@ impl OnyxApp {
             ))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(Color32::from_rgba_unmultiplied(24, 24, 30, 225))
-                    .corner_radius(14.0)
-                    .inner_margin(8.0)
-                    .show(ui, |ui| {
-                        ui.set_width(width - 16.0);
-                        if c.seek {
-                            ui.horizontal(|ui| {
-                                let (pos, len) = match &self.engine {
-                                    Some(Ok(e)) if self.media_active => (e.time(), e.length()),
-                                    _ => (0, 0),
-                                };
-                                let hours = len >= 3_600_000;
-                                let shown = self.seek_drag.unwrap_or(pos as f32);
-                                let time = format!(
-                                    "{} / {}",
-                                    fmt_time(shown as i64, hours, lang),
-                                    if len > 0 {
-                                        fmt_time(len, hours, lang)
-                                    } else {
-                                        tr(lang, "unknownTime").into()
-                                    }
-                                );
-                                let slider_w = (ui.available_width() - 120.0).max(80.0);
-                                let mut v = shown;
-                                ui.spacing_mut().slider_width = slider_w;
-                                let s = ui.add(
-                                    egui::Slider::new(&mut v, 0.0..=(len.max(1) as f32))
-                                        .show_value(false),
-                                );
-                                s.widget_info(|| egui::WidgetInfo::slider(true, v as f64, "Seek"));
-                                if s.dragged() || s.changed() {
-                                    self.seek_drag = Some(v);
-                                }
-                                if s.drag_stopped() || (s.changed() && !s.dragged()) {
-                                    if let Some(Ok(e)) = &self.engine {
-                                        e.set_time(v as i64);
-                                    }
-                                    self.seek_drag = None;
-                                }
-                                ui.label(bidi::job(
-                                    &time,
-                                    FontId::monospace(13.0),
-                                    Color32::from_gray(220),
-                                ));
-                            });
-                        }
+                bd.glass_panel(ui, 18, 8, |ui| {
+                    ui.set_width(width - 16.0);
+                    if c.seek {
                         ui.horizontal(|ui| {
-                            // the pill stays left-to-right in both languages (as in Python)
-                            let icon_btn =
-                                |ui: &mut Ui, app: &Self, icon: &str, tip: &'static str| {
-                                    let b = app
-                                        .icons
-                                        .image(icon, 20.0)
-                                        .map(egui::Button::image)
-                                        .unwrap_or_else(|| egui::Button::new(icon.to_string()));
-                                    let r = ui.add(b);
-                                    let tip_text = tr(lang, tip);
-                                    r.widget_info(|| {
-                                        egui::WidgetInfo::labeled(
-                                            egui::Role::Button,
-                                            true,
-                                            tip_text,
-                                        )
-                                    });
-                                    r.on_hover_text(app.text(tip_text, 13.0, Color32::WHITE))
-                                };
-                            if icon_btn(ui, self, "skip-back", "prev").clicked() {
-                                self.prev_file();
-                            }
-                            if c.play {
-                                let playing = self.is_playing();
-                                if icon_btn(
-                                    ui,
-                                    self,
-                                    if playing { "pause" } else { "play" },
-                                    if playing { "pause" } else { "play" },
-                                )
-                                .clicked()
-                                {
-                                    self.toggle_play(now);
-                                }
-                            }
-                            if icon_btn(ui, self, "skip-forward", "next").clicked() {
-                                self.next_file();
-                            }
-                            if c.volume {
-                                let muted = self.prefs.muted || self.prefs.volume == 0;
-                                if icon_btn(
-                                    ui,
-                                    self,
-                                    if muted { "volume-x" } else { "volume-2" },
-                                    if self.prefs.muted { "unmute" } else { "mute" },
-                                )
-                                .clicked()
-                                {
-                                    self.toggle_mute();
-                                }
-                                let mut vol = self.prefs.volume;
-                                if ui
-                                    .scope(|ui| {
-                                        ui.spacing_mut().slider_width = 80.0;
-                                        ui.add(
-                                            egui::Slider::new(&mut vol, 0..=100).show_value(false),
-                                        )
-                                    })
-                                    .inner
-                                    .changed()
-                                {
-                                    self.set_volume(vol);
-                                }
-                            }
-                            if c.speed {
-                                let mut idx = self.speed_idx;
-                                egui::ComboBox::from_id_salt("speed")
-                                    .width(56.0)
-                                    .selected_text(self.text(
-                                        &digits(lang, &format!("{}×", SPEED_STEPS[idx])),
-                                        13.0,
-                                        Color32::WHITE,
-                                    ))
-                                    .show_ui(ui, |ui| {
-                                        for (i, s) in SPEED_STEPS.iter().enumerate() {
-                                            ui.selectable_value(
-                                                &mut idx,
-                                                i,
-                                                self.text(
-                                                    &digits(lang, &format!("{s}×")),
-                                                    13.0,
-                                                    Color32::WHITE,
-                                                ),
-                                            );
-                                        }
-                                    });
-                                if idx != self.speed_idx {
-                                    self.set_speed(idx);
-                                }
-                            }
-                            if c.volume && self.media_active {
-                                let r = icon_btn(ui, self, "captions", "subtitles");
-                                egui::Popup::menu(&r).show(|ui| self.tracks_menu(ui));
-                            }
-                            if c.looping {
-                                let r = icon_btn(ui, self, "repeat", "loop");
-                                if self.prefs.looping {
-                                    ui.painter().rect_stroke(
-                                        r.rect,
-                                        4.0,
-                                        egui::Stroke::new(1.5, ACCENT),
-                                        egui::StrokeKind::Inside,
-                                    );
-                                }
-                                if r.clicked() {
-                                    self.prefs.looping = !self.prefs.looping;
-                                }
-                            }
-                            if c.fill == Some(true) {
-                                let r = icon_btn(
-                                    ui,
-                                    self,
-                                    "crop",
-                                    if self.prefs.video_fill {
-                                        "fitMode"
-                                    } else {
-                                        "fillMode"
-                                    },
-                                );
-                                if self.prefs.video_fill {
-                                    ui.painter().rect_stroke(
-                                        r.rect,
-                                        4.0,
-                                        egui::Stroke::new(1.5, ACCENT),
-                                        egui::StrokeKind::Inside,
-                                    );
-                                }
-                                if r.clicked() {
-                                    self.prefs.video_fill = !self.prefs.video_fill;
-                                }
-                            }
-                            let fs = if self.fullscreen {
-                                ("minimize", "exitFullscreen")
-                            } else {
-                                ("maximize", "fullscreen")
+                            let (pos, len) = match &self.engine {
+                                Some(Ok(e)) if self.media_active => (e.time(), e.length()),
+                                _ => (0, 0),
                             };
-                            if icon_btn(ui, self, fs.0, fs.1).clicked() {
-                                self.toggle_fullscreen(ctx);
+                            let hours = len >= 3_600_000;
+                            let shown = self.seek_drag.unwrap_or(pos as f32);
+                            let time = format!(
+                                "{} / {}",
+                                fmt_time(shown as i64, hours, lang),
+                                if len > 0 {
+                                    fmt_time(len, hours, lang)
+                                } else {
+                                    tr(lang, "unknownTime").into()
+                                }
+                            );
+                            let slider_w = (ui.available_width() - 120.0).max(80.0);
+                            let mut v = shown;
+                            ui.spacing_mut().slider_width = slider_w;
+                            let s = ui.add(
+                                egui::Slider::new(&mut v, 0.0..=(len.max(1) as f32))
+                                    .show_value(false),
+                            );
+                            s.widget_info(|| egui::WidgetInfo::slider(true, v as f64, "Seek"));
+                            if s.dragged() || s.changed() {
+                                self.seek_drag = Some(v);
                             }
+                            if s.drag_stopped() || (s.changed() && !s.dragged()) {
+                                if let Some(Ok(e)) = &self.engine {
+                                    e.set_time(v as i64);
+                                }
+                                self.seek_drag = None;
+                            }
+                            ui.label(bidi::job(
+                                &time,
+                                FontId::monospace(13.0),
+                                Color32::from_gray(220),
+                            ));
                         });
+                    }
+                    ui.horizontal(|ui| {
+                        // the pill stays left-to-right in both languages (as in Python)
+                        let icon_btn = |ui: &mut Ui, app: &Self, icon: &str, tip: &'static str| {
+                            let b = app
+                                .icons
+                                .image(icon, 20.0)
+                                .map(egui::Button::image)
+                                .unwrap_or_else(|| egui::Button::new(icon.to_string()));
+                            let r = ui.add(b);
+                            let tip_text = tr(lang, tip);
+                            r.widget_info(|| {
+                                egui::WidgetInfo::labeled(egui::Role::Button, true, tip_text)
+                            });
+                            r.on_hover_text(app.text(tip_text, 13.0, Color32::WHITE))
+                        };
+                        if icon_btn(ui, self, "skip-back", "prev").clicked() {
+                            self.prev_file();
+                        }
+                        if c.play {
+                            let playing = self.is_playing();
+                            if icon_btn(
+                                ui,
+                                self,
+                                if playing { "pause" } else { "play" },
+                                if playing { "pause" } else { "play" },
+                            )
+                            .clicked()
+                            {
+                                self.toggle_play(now);
+                            }
+                        }
+                        if icon_btn(ui, self, "skip-forward", "next").clicked() {
+                            self.next_file();
+                        }
+                        if c.volume {
+                            let muted = self.prefs.muted || self.prefs.volume == 0;
+                            if icon_btn(
+                                ui,
+                                self,
+                                if muted { "volume-x" } else { "volume-2" },
+                                if self.prefs.muted { "unmute" } else { "mute" },
+                            )
+                            .clicked()
+                            {
+                                self.toggle_mute();
+                            }
+                            let mut vol = self.prefs.volume;
+                            if ui
+                                .scope(|ui| {
+                                    ui.spacing_mut().slider_width = 80.0;
+                                    ui.add(egui::Slider::new(&mut vol, 0..=100).show_value(false))
+                                })
+                                .inner
+                                .changed()
+                            {
+                                self.set_volume(vol);
+                            }
+                        }
+                        if c.speed {
+                            let mut idx = self.speed_idx;
+                            egui::ComboBox::from_id_salt("speed")
+                                .width(56.0)
+                                .selected_text(self.text(
+                                    &digits(lang, &format!("{}×", SPEED_STEPS[idx])),
+                                    13.0,
+                                    Color32::WHITE,
+                                ))
+                                .show_ui(ui, |ui| {
+                                    for (i, s) in SPEED_STEPS.iter().enumerate() {
+                                        ui.selectable_value(
+                                            &mut idx,
+                                            i,
+                                            self.text(
+                                                &digits(lang, &format!("{s}×")),
+                                                13.0,
+                                                Color32::WHITE,
+                                            ),
+                                        );
+                                    }
+                                });
+                            if idx != self.speed_idx {
+                                self.set_speed(idx);
+                            }
+                        }
+                        if c.volume && self.media_active {
+                            let r = icon_btn(ui, self, "captions", "subtitles");
+                            egui::Popup::menu(&r).show(|ui| self.tracks_menu(ui));
+                        }
+                        if c.looping {
+                            let r = icon_btn(ui, self, "repeat", "loop");
+                            if self.prefs.looping {
+                                ui.painter().rect_stroke(
+                                    r.rect,
+                                    4.0,
+                                    egui::Stroke::new(1.5, ACCENT),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            if r.clicked() {
+                                self.prefs.looping = !self.prefs.looping;
+                            }
+                        }
+                        if c.fill == Some(true) {
+                            let r = icon_btn(
+                                ui,
+                                self,
+                                "crop",
+                                if self.prefs.video_fill {
+                                    "fitMode"
+                                } else {
+                                    "fillMode"
+                                },
+                            );
+                            if self.prefs.video_fill {
+                                ui.painter().rect_stroke(
+                                    r.rect,
+                                    4.0,
+                                    egui::Stroke::new(1.5, ACCENT),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            if r.clicked() {
+                                self.prefs.video_fill = !self.prefs.video_fill;
+                            }
+                        }
+                        let fs = if self.fullscreen {
+                            ("minimize", "exitFullscreen")
+                        } else {
+                            ("maximize", "fullscreen")
+                        };
+                        if icon_btn(ui, self, fs.0, fs.1).clicked() {
+                            self.toggle_fullscreen(ctx);
+                        }
                     });
+                });
             });
+        self.backdrop = bd;
         r.response.rect
     }
 

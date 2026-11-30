@@ -151,6 +151,8 @@ pub struct OnyxApp {
     /// Auto light mode kicked in: stays on until the app closes
     light_session: bool,
     settings_open: bool,
+    /// the frosted picture behind glass panels
+    backdrop: theme::Backdrop,
     // workers
     loader: Loader,
     thumbs: Thumbs,
@@ -229,6 +231,7 @@ impl OnyxApp {
             drops: DropWatch::default(),
             light_session: false,
             settings_open: false,
+            backdrop: theme::Backdrop::default(),
             loader: Loader::new(ctx.clone()),
             thumbs: Thumbs::new(ctx.clone()),
             book: ThumbBook::new(600),
@@ -428,25 +431,29 @@ impl eframe::App for OnyxApp {
         }
 
         let show_toolbar = !self.fullscreen && !self.controls_hidden;
-        if show_toolbar {
-            egui::Panel::top("toolbar").show(ui, |ui| {
-                ui.add_space(4.0);
-                self.toolbar(ui, &ctx);
-                ui.add_space(4.0);
-            });
-        }
         if self.prefs.show_sidebar && !self.fullscreen {
             // the sidebar stays on the right in both languages (as in Python)
             egui::Panel::right("sidebar")
                 .resizable(true)
                 .default_size(240.0)
-                .show(ui, |ui| self.sidebar(ui));
+                .frame(
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(8, 8, 11))
+                        .inner_margin(8),
+                )
+                .show(ui, |ui| {
+                    theme::card().show(ui, |ui| self.sidebar(ui));
+                });
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::from_rgb(8, 8, 11)))
             .show(ui, |ui| {
                 let area = ui.max_rect();
                 self.media_area(ui, &ctx, now);
+                let hover = ctx.input(|i| i.pointer.hover_pos().unwrap_or(Pos2::ZERO));
+                if show_toolbar && self.toolbar(&ctx, area).contains(hover) {
+                    self.last_activity = now; // never hide the toolbar under the cursor
+                }
                 let show_bar = self.prefs.show_bar && !self.controls_hidden && self.index.is_some();
                 if show_bar {
                     let bar = self.control_bar(ui, &ctx, now);

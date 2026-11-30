@@ -3,96 +3,169 @@
 use super::*;
 
 impl OnyxApp {
-    pub(super) fn toolbar(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+    /// The floating glass toolbar at the top of the picture: icon + label
+    /// buttons, icons only when the window is narrower than ~980 px.
+    /// Persian runs right to left.
+    pub(super) fn toolbar(&mut self, ctx: &egui::Context, area: Rect) -> Rect {
+        let bd = std::mem::take(&mut self.backdrop);
+        let r = egui::Area::new(egui::Id::unique("toolbar"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos2(area.center().x, area.min.y + 10.0))
+            .pivot(Align2::CENTER_TOP)
+            .show(ctx, |ui| {
+                bd.glass_panel(ui, 20, 6, |ui| self.toolbar_buttons(ui, ctx, area.width()));
+            });
+        self.backdrop = bd;
+        r.response.rect
+    }
+
+    fn toolbar_buttons(&mut self, ui: &mut Ui, ctx: &egui::Context, width: f32) {
         let fa = self.prefs.lang == Lang::Fa;
+        let labels = width >= 980.0;
         let layout = if fa {
             Layout::right_to_left(Align::Center)
         } else {
             Layout::left_to_right(Align::Center)
         };
         let c = logic::controls_for_kind(self.kind().map_or("video", Kind::as_str));
-        ui.allocate_ui_with_layout(vec2(ui.available_width(), 28.0), layout, |ui| {
-            let btn = |ui: &mut Ui, app: &Self, label: &'static str, tip: &'static str| {
-                ui.button(app.text(app.t(label), 14.0, Color32::from_gray(228)))
-                    .on_hover_text(app.text(app.t(tip), 13.0, Color32::WHITE))
+        ui.with_layout(layout, |ui| {
+            // one pill: icon (+ label when wide), the tooltip and the
+            // accessible name are the full description either way
+            let pill = |ui: &mut Ui,
+                        app: &Self,
+                        icon: &str,
+                        label: &'static str,
+                        tip: &'static str,
+                        on: Option<bool>| {
+                let img = app.icons.image(icon, 18.0);
+                let text = app.text(app.t(label), 14.0, Color32::from_gray(228));
+                let b = match img {
+                    Some(img) if labels => egui::Button::image_and_text(img, text),
+                    Some(img) => egui::Button::image(img),
+                    None => egui::Button::new(text),
+                };
+                let r = ui.add(b.selected(on.unwrap_or(false)));
+                let name = format!(
+                    "{} ({})",
+                    tr(app.prefs.lang, label),
+                    tr(app.prefs.lang, tip)
+                );
+                r.widget_info(|| match on {
+                    Some(on) => egui::WidgetInfo::selected(egui::Role::Button, true, on, &name),
+                    None => egui::WidgetInfo::labeled(egui::Role::Button, true, &name),
+                });
+                r.on_hover_text(app.text(app.t(tip), 13.0, Color32::WHITE))
             };
-            if fa && btn(ui, self, "tbFiles", "playlist").clicked() {
+            if pill(ui, self, "folder-open", "tbOpen", "openFile", None).clicked() {
+                self.open_files_dialog();
+            }
+            if pill(ui, self, "folder", "tbFolder", "openFolder", None).clicked() {
+                self.open_folder_dialog();
+            }
+            if pill(
+                ui,
+                self,
+                "list",
+                "tbFiles",
+                "playlist",
+                Some(self.prefs.show_sidebar),
+            )
+            .clicked()
+            {
                 self.prefs.show_sidebar = !self.prefs.show_sidebar;
             }
-            if !fa {
-                if btn(ui, self, "tbOpen", "openFile").clicked() {
-                    self.open_files_dialog();
-                }
-                if btn(ui, self, "tbFolder", "openFolder").clicked() {
-                    self.open_folder_dialog();
-                }
-                ui.separator();
-            }
             if c.zoom {
-                if btn(ui, self, "tbZoomOut", "zoomOut").clicked() {
+                ui.separator();
+                if pill(ui, self, "zoom-out", "tbZoomOut", "zoomOut", None).clicked() {
                     self.zoom_step(1.0 / 1.25);
-                }
-                if btn(ui, self, "tbFit", "zoomFit").clicked() {
-                    self.set_fit(Fit::Window);
-                }
-                if btn(ui, self, "tbZoomIn", "zoomIn").clicked() {
-                    self.zoom_step(1.25);
                 }
                 let pct = digits(
                     self.prefs.lang,
                     &format!("{}%", (self.zoom * 100.0).round() as i32),
                 );
                 ui.label(self.text(&pct, 13.0, Color32::from_gray(200)));
-                if btn(ui, self, "tbFitWidth", "fitWidth").clicked() {
+                if pill(ui, self, "zoom-in", "tbZoomIn", "zoomIn", None).clicked() {
+                    self.zoom_step(1.25);
+                }
+                if pill(
+                    ui,
+                    self,
+                    "fit",
+                    "tbFit",
+                    "zoomFit",
+                    Some(self.fit == Fit::Window),
+                )
+                .clicked()
+                {
+                    self.set_fit(Fit::Window);
+                }
+                if pill(
+                    ui,
+                    self,
+                    "move-horizontal",
+                    "tbFitWidth",
+                    "fitWidth",
+                    Some(self.fit == Fit::Width),
+                )
+                .clicked()
+                {
                     self.set_fit(Fit::Width);
                 }
-                if btn(ui, self, "tb1to1", "fit100").clicked() {
+                if pill(
+                    ui,
+                    self,
+                    "scan",
+                    "tb1to1",
+                    "fit100",
+                    Some(self.fit == Fit::Actual),
+                )
+                .clicked()
+                {
                     self.set_fit(Fit::Actual);
                 }
             }
-            if c.rotate && btn(ui, self, "tbRotate", "rotate").clicked() {
+            if c.rotate && pill(ui, self, "rotate-ccw", "tbRotate", "rotate", None).clicked() {
                 self.rotation = (self.rotation + 90) % 360;
                 self.pan = Vec2::ZERO;
             }
             ui.separator();
-            if fa {
-                if btn(ui, self, "tbOpen", "openFile").clicked() {
-                    self.open_files_dialog();
-                }
-                if btn(ui, self, "tbFolder", "openFolder").clicked() {
-                    self.open_folder_dialog();
-                }
-            } else if btn(ui, self, "tbFiles", "playlist").clicked() {
-                self.prefs.show_sidebar = !self.prefs.show_sidebar;
-            }
-            ui.separator();
-            let bar = ui.selectable_label(
-                self.prefs.show_bar,
-                self.text(self.t("tbBar"), 14.0, Color32::from_gray(228)),
-            );
-            if bar
-                .on_hover_text(self.text(self.t("bottomBar"), 13.0, Color32::WHITE))
-                .clicked()
+            if pill(
+                ui,
+                self,
+                "panel-bottom",
+                "tbBar",
+                "bottomBar",
+                Some(self.prefs.show_bar),
+            )
+            .clicked()
             {
                 self.prefs.show_bar = !self.prefs.show_bar;
             }
-            let ah = ui.selectable_label(
-                self.prefs.auto_hide,
-                self.text(self.t("tbAutoHide"), 14.0, Color32::from_gray(228)),
-            );
-            if ah
-                .on_hover_text(self.text(self.t("autoHide"), 13.0, Color32::WHITE))
-                .clicked()
+            if pill(
+                ui,
+                self,
+                "eye-off",
+                "tbAutoHide",
+                "autoHide",
+                Some(self.prefs.auto_hide),
+            )
+            .clicked()
             {
                 self.prefs.auto_hide = !self.prefs.auto_hide;
             }
-            if btn(ui, self, "tbSettings", "settings").clicked() {
+            if pill(
+                ui,
+                self,
+                "settings",
+                "tbSettings",
+                "settings",
+                Some(self.settings_open),
+            )
+            .clicked()
+            {
                 self.settings_open = !self.settings_open;
             }
-            if ui
-                .button(self.text(self.t("language"), 14.0, Color32::from_gray(228)))
-                .clicked()
-            {
+            if pill(ui, self, "languages", "language", "language", None).clicked() {
                 self.prefs.lang = if fa { Lang::En } else { Lang::Fa };
                 self.update_title(ctx);
             }

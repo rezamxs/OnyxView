@@ -83,6 +83,7 @@ impl OnyxApp {
             self.prefs.aspect = Aspect::default();
         }
         self.stop_media();
+        self.backdrop.clear();
         log::debug!("play #{idx}: {}", path.display());
         match playlist::classify(&path) {
             kind @ (Kind::Video | Kind::Audio) => self.play_media(&path, kind),
@@ -364,6 +365,8 @@ impl OnyxApp {
             match result {
                 Ok(Decoded::Still(img)) => {
                     let size = [img.width() as usize, img.height() as usize];
+                    let frosted = theme::frost(size[0], size[1], img.as_raw(), 64);
+                    self.backdrop.set(ctx, frosted, now);
                     let tex = ctx.load_texture(
                         "photo",
                         ColorImage::from_rgba_unmultiplied(size, img.as_raw()),
@@ -378,6 +381,8 @@ impl OnyxApp {
                 }
                 Ok(Decoded::Anim(frames)) => {
                     let size = [frames[0].0.width() as usize, frames[0].0.height() as usize];
+                    let frosted = theme::frost(size[0], size[1], frames[0].0.as_raw(), 64);
+                    self.backdrop.set(ctx, frosted, now);
                     let frames = frames
                         .into_iter()
                         .enumerate()
@@ -453,6 +458,12 @@ impl OnyxApp {
                     }
                 }
                 self.video_size = [f.width, f.height];
+                if self.light_active() {
+                    self.backdrop.clear(); // light mode: no frosting work
+                } else if now - self.backdrop.updated_at >= theme::Backdrop::REFRESH_S {
+                    let img = theme::frost(f.width, f.height, &f.rgba, 64);
+                    self.backdrop.set(ctx, img, now);
+                }
             }
             let (state, (sw, sh), stats) = (e.state(), e.source_size(), e.frame_stats());
             self.media_progress |= self.video_size[0] > 0 || e.time() > 0 || e.length() > 0;

@@ -11,6 +11,7 @@ impl OnyxApp {
         }
         let painter = ui.painter_at(area);
         let hover = resp.hovered();
+        self.backdrop.picture = None;
         match &self.view {
             View::Welcome => {
                 let g = painter.layout_job(bidi::job(
@@ -64,9 +65,11 @@ impl OnyxApp {
                         &self.prefs.aspect,
                         self.prefs.video_fill,
                     );
+                    let shown = Rect::from_min_size(pos2(d.0, d.1), vec2(d.2, d.3));
+                    self.backdrop.picture = Some(shown);
                     painter.image(
                         tex.id(),
-                        Rect::from_min_size(pos2(d.0, d.1), vec2(d.2, d.3)),
+                        shown,
                         Rect::from_min_max(pos2(uv.0, uv.1), pos2(uv.2, uv.3)),
                         Color32::WHITE,
                     );
@@ -158,6 +161,8 @@ impl OnyxApp {
             shown
         };
         let rect = Rect::from_center_size(center, draw_size);
+        // the frost follows the picture's rectangle (unrotated: close enough for a blur)
+        self.backdrop.picture = Some(rect);
         let img = egui::Image::from_texture((tex, draw_size))
             .rotate((self.rotation as f32).to_radians(), Vec2::splat(0.5));
         let mut clipped = ui.new_child(egui::UiBuilder::new().max_rect(area));

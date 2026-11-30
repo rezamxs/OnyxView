@@ -5,20 +5,19 @@ use super::*;
 impl OnyxApp {
     pub(super) fn overlays(&mut self, ctx: &egui::Context, area: Rect) {
         let lang = self.prefs.lang;
+        let bd = &self.backdrop;
+        // below the floating toolbar
+        let top = area.min.y + if self.fullscreen { 16.0 } else { 64.0 };
         if let Some((msg, _)) = &self.toast {
             let job = bidi::job(msg, FontId::proportional(14.0), Color32::WHITE);
             egui::Area::new(egui::Id::unique("toast"))
                 .order(egui::Order::Tooltip)
-                .fixed_pos(pos2(area.center().x, area.min.y + 16.0))
+                .fixed_pos(pos2(area.center().x, top))
                 .pivot(Align2::CENTER_TOP)
                 .show(ctx, |ui| {
-                    egui::Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(20, 20, 26, 235))
-                        .corner_radius(10.0)
-                        .inner_margin(10.0)
-                        .show(ui, |ui| {
-                            ui.label(job);
-                        });
+                    bd.glass_panel(ui, 14, 10, |ui| {
+                        ui.label(job);
+                    });
                 });
         }
         if self.info_chip
@@ -49,19 +48,15 @@ impl OnyxApp {
             let text = digits(lang, &parts.join(" · "));
             egui::Area::new(egui::Id::unique("info"))
                 .order(egui::Order::Foreground)
-                .fixed_pos(area.min + vec2(12.0, 12.0))
+                .fixed_pos(pos2(area.min.x + 12.0, top))
                 .show(ctx, |ui| {
-                    egui::Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(20, 20, 26, 210))
-                        .corner_radius(8.0)
-                        .inner_margin(6.0)
-                        .show(ui, |ui| {
-                            ui.label(bidi::job(
-                                &text,
-                                FontId::proportional(13.0),
-                                Color32::from_gray(230),
-                            ));
-                        });
+                    bd.glass_panel(ui, 12, 6, |ui| {
+                        ui.label(bidi::job(
+                            &text,
+                            FontId::proportional(13.0),
+                            Color32::from_gray(230),
+                        ));
+                    });
                 });
         }
     }
