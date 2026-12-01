@@ -22,23 +22,32 @@ fn main() -> ExitCode {
         return selftest::run(&args, report.as_ref());
     }
 
+    // started again by an instance whose OpenGL failed (see below)
+    let relaunched = std::env::var_os(RELAUNCHED).is_some();
     // Already running: hand our files over (or just raise it) and exit.
-    if ipc::forward(&args) {
+    if !relaunched && ipc::forward(&args) {
         return ExitCode::SUCCESS;
     }
     let (tx, rx) = channel();
     let ctx_slot: Arc<OnceLock<eframe::egui::Context>> = Arc::default();
-    let wake = ctx_slot.clone();
     // Listen BEFORE the window is built: Explorer starts all siblings of a
     // multi-select "Open with" at once, and they must find this instance.
-    if ipc::listen(tx, move || {
-        if let Some(c) = wake.get() {
-            c.request_repaint();
+    // A relaunch waits (up to 3 s) for the instance that started it to exit.
+    let mut listening = false;
+    for _ in 0..if relaunched { 30 } else { 1 } {
+        let wake = ctx_slot.clone();
+        listening = ipc::listen(tx.clone(), move || {
+            if let Some(c) = wake.get() {
+                c.request_repaint();
+            }
+        })
+        .is_some();
+        if listening {
+            break;
         }
-    })
-    .is_none()
-        && ipc::forward(&args)
-    {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    if !listening && !relaunched && ipc::forward(&args) {
         return ExitCode::SUCCESS; // lost the race to a sibling
     }
 
@@ -96,6 +105,25 @@ fn main() -> ExitCode {
             Ok(()) => return ExitCode::SUCCESS,
             Err(e) => log::error!("the {name} renderer failed: {e}"),
         }
+        // A second renderer in the SAME process gets its repaints late: CI
+        // measured 4 fps for wgpu after a failed OpenGL start, 29 fps for
+        // wgpu in a fresh process. So start a fresh process on wgpu.
+        if renderer == eframe::Renderer::Glow {
+            let child = std::env::current_exe().and_then(|exe| {
+                std::process::Command::new(exe)
+                    .args(std::env::args_os().skip(1))
+                    .env("ONYXVIEW_RENDERER", "wgpu")
+                    .env(RELAUNCHED, "1")
+                    .spawn()
+            });
+            match child {
+                Ok(_) => return ExitCode::SUCCESS, // frees the single-instance pipe for it
+                Err(e) => log::error!("could not restart on wgpu: {e}"),
+            }
+        }
     }
     ExitCode::FAILURE
 }
+
+/// Set for the process an instance starts on wgpu after its OpenGL failed.
+const RELAUNCHED: &str = "ONYXVIEW_RELAUNCHED";

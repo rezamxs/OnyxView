@@ -119,6 +119,8 @@ jobs:
           $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\clip.mp4')`"" -PassThru
           $null = $p.Handle
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the GUI did not close within 120 s" }
+          # without OpenGL the app restarts itself on wgpu: wait for that one too
+          Wait-Process -Name OnyxView -Timeout 120 -ErrorAction SilentlyContinue
           $log = Join-Path $env:LOCALAPPDATA "OnyxView\onyxview.log"
           if (-not (Test-Path $report)) {
             if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
@@ -166,6 +168,8 @@ jobs:
             $p = Start-Process $exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\perf-1080p24.mp4')`"" -PassThru
             $null = $p.Handle
             if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the GUI did not close within 120 s" }
+          # without OpenGL the app restarts itself on wgpu: wait for that one too
+          Wait-Process -Name OnyxView -Timeout 120 -ErrorAction SilentlyContinue
             foreach ($k in $extra.Keys) { Remove-Item "env:$k" }
             if (-not (Test-Path $report)) { throw "no $name report (exit code $($p.ExitCode))" }
             $raw = Get-Content $report -Raw
@@ -184,9 +188,11 @@ jobs:
           if ($f.clock_rate -lt 0.95) { throw "playback slower than real time: $line" }
           if ($f.uploaded_fps -lt 0.8 * 24) { throw "the UI did not keep up with the film: $line" }
           if ($r.video_frame[0] -gt $f.frame_cap[0] -or $r.video_frame[1] -gt $f.frame_cap[1]) { throw "frames bigger than the screen: $line" }
-          # wgpu on WARP: reported only (see docs/RUST-PORT.md: the runner's
-          # session paints a wgpu window about 4 times a second)
-          $null = Run-Perf "dist\OnyxView\OnyxView.exe" "perf" @{ ONYXVIEW_RENDERER = "wgpu" }
+          # the shipped app on this runner: OpenGL fails, it restarts on wgpu
+          # (WARP); a wgpu fallback inside the same process ran at 4 fps
+          $r, $f, $line = Run-Perf "dist\OnyxView\OnyxView.exe" "perf" @{}
+          if ($r.renderer -ne "wgpu") { throw "expected the wgpu fallback here: $line" }
+          if ($f.uploaded_fps -lt 0.8 * 24) { throw "the wgpu fallback did not keep up with the film: $line" }
 
       - name: GUI smoke test in Persian on a photo (layout screenshot)
         env:
@@ -198,6 +204,8 @@ jobs:
           $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\sample.png')`"" -PassThru
           $null = $p.Handle
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the GUI did not close within 120 s" }
+          # without OpenGL the app restarts itself on wgpu: wait for that one too
+          Wait-Process -Name OnyxView -Timeout 120 -ErrorAction SilentlyContinue
           if (-not (Test-Path $report)) { throw "no report (exit code $($p.ExitCode))" }
           $r = Get-Content $report -Raw | ConvertFrom-Json
           if ($r.view -ne "image") { throw "the photo was not shown (view=$($r.view))" }
