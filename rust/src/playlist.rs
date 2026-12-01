@@ -230,3 +230,24 @@ pub fn start_index(paths: &[PathBuf], playlist: &[PathBuf]) -> usize {
         .position(|p| norm(name_of(p)) == target_name && norm(resolved_key(p)) == target)
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// "Open with" is registered for exactly the extensions the app plays.
+    #[test]
+    fn open_with_script_covers_every_extension() {
+        let script = include_str!("../../scripts/register_open_with.ps1");
+        let list = &script[script.find("$Extensions = @(").expect("list")..];
+        let list = &list[..list.find(')').expect("end")];
+        let mut registered: Vec<&str> = list
+            .split('"')
+            .filter_map(|s| s.strip_prefix('.'))
+            .collect();
+        let mut ours: Vec<&str> = [VIDEO_EXTS, AUDIO_EXTS, IMAGE_EXTS, ANIMATED_EXTS].concat();
+        registered.sort_unstable();
+        ours.sort_unstable();
+        assert_eq!(registered, ours);
+    }
+}
