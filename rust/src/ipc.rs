@@ -13,12 +13,21 @@ use interprocess::local_socket::{GenericNamespaced, ListenerOptions, Name, Strea
 /// More than this is not a launch request: the peer is dropped.
 const MAX_IPC_BYTES: u64 = 1 << 20;
 
+/// The per-user socket name: a stable hash (FNV-1a) of the FULL user name,
+/// so Persian or other non-ASCII user names get their own instance instead
+/// of all sharing "OnyxViewSingleInstance-".
+pub fn pipe_name(user: &str) -> String {
+    let hash = user.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ b as u64).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("OnyxViewSingleInstance-{hash:016x}")
+}
+
 fn name() -> std::io::Result<Name<'static>> {
-    let user = std::env::var("USERNAME")
-        .or_else(|_| std::env::var("USER"))
+    let user = std::env::var_os("USERNAME")
+        .or_else(|| std::env::var_os("USER"))
         .unwrap_or_default();
-    let safe: String = user.chars().filter(char::is_ascii_alphanumeric).collect();
-    format!("OnyxViewSingleInstance-{safe}").to_ns_name::<GenericNamespaced>()
+    pipe_name(&user.to_string_lossy()).to_ns_name::<GenericNamespaced>()
 }
 
 /// Paths on the wire, each ended by a NUL (never part of a path): UTF-16LE
@@ -123,6 +132,15 @@ pub fn listen(tx: Sender<Vec<PathBuf>>, wake: impl Fn() + Send + 'static) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pipe_names_differ_per_user() {
+        let (a, b) = (pipe_name("رضا"), pipe_name("علی"));
+        assert_ne!(a, b);
+        assert_ne!(a, pipe_name(""));
+        assert_eq!(a, pipe_name("رضا"), "stable");
+        assert!(a.is_ascii() && a.len() == "OnyxViewSingleInstance-".len() + 16);
+    }
 
     #[test]
     fn paths_round_trip() {
