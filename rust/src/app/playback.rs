@@ -448,20 +448,21 @@ impl OnyxApp {
             && let Some(Ok(e)) = &self.engine
         {
             if let Some(f) = e.take_frame() {
-                let img = ColorImage::from_rgba_premultiplied([f.width, f.height], &f.rgba);
+                self.video_size = [f.width, f.height];
+                if self.light_active() {
+                    self.backdrop.clear(); // light mode: no frosting work
+                } else if now - self.backdrop.updated_at >= theme::Backdrop::REFRESH_S {
+                    let img = theme::frost(f.width, f.height, f.rgba(), 64);
+                    self.backdrop.set(ctx, img, now);
+                }
+                // the frame's pixels move into the texture (no copy)
+                let img = ColorImage::new([f.width, f.height], f.pixels);
                 match &mut self.video_tex {
                     Some(t) => t.set(img, TextureOptions::LINEAR),
                     None => {
                         self.video_tex =
                             Some(ctx.load_texture("video", img, TextureOptions::LINEAR))
                     }
-                }
-                self.video_size = [f.width, f.height];
-                if self.light_active() {
-                    self.backdrop.clear(); // light mode: no frosting work
-                } else if now - self.backdrop.updated_at >= theme::Backdrop::REFRESH_S {
-                    let img = theme::frost(f.width, f.height, &f.rgba, 64);
-                    self.backdrop.set(ctx, img, now);
                 }
             }
             e.attach_subs();

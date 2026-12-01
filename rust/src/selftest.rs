@@ -32,15 +32,15 @@ struct Played {
 
 /// A frame that is the right size for its buffer and not one flat colour.
 fn check_frame(f: &Frame) -> Result<(), String> {
-    if f.width == 0 || f.height == 0 || f.rgba.len() != f.width * f.height * 4 {
+    if f.width == 0 || f.height == 0 || f.pixels.len() != f.width * f.height {
         return Err(format!(
             "bad RGBA frame {}x{} ({} bytes)",
             f.width,
             f.height,
-            f.rgba.len()
+            f.rgba().len()
         ));
     }
-    let px = f.rgba.as_chunks::<4>().0;
+    let px = f.rgba().as_chunks::<4>().0;
     let first = px[0];
     if px.iter().all(|p| *p == first) {
         return Err(format!("flat frame {}x{} ({first:?})", f.width, f.height));

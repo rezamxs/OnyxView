@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use eframe::egui::Color32;
 use libloading::Library;
 use parking_lot::Mutex;
 use parking_lot::lock_api::RawMutex as _;
@@ -136,12 +137,22 @@ struct Fns {
     spu_set_delay: unsafe extern "C" fn(Inst, i64) -> c_int,
 }
 
-/// The latest decoded frame, RGBA, for the UI thread.
+/// The latest decoded frame for the UI thread: opaque RGBA pixels in egui's
+/// own type, so the UI hands them to the texture without another copy (one
+/// allocation per frame instead of two; a 4K frame is 33 MB).
 #[derive(Default)]
 pub struct Frame {
     pub width: usize,
     pub height: usize,
-    pub rgba: Vec<u8>,
+    pub pixels: Vec<Color32>,
+}
+
+impl Frame {
+    /// The pixels as RGBA bytes.
+    pub fn rgba(&self) -> &[u8] {
+        // SAFETY: Color32 is repr(C) [u8; 4]; same memory, u8 has no alignment needs
+        unsafe { std::slice::from_raw_parts(self.pixels.as_ptr().cast(), self.pixels.len() * 4) }
+    }
 }
 
 /// Shared between the libVLC video threads and the UI.
@@ -659,9 +670,12 @@ unsafe extern "C" fn cb_display(opaque: *mut c_void, _pic: *mut c_void) {
     let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len() * 4) };
     // never panic here (a panic cannot unwind out of a C callback)
     let fits = w > 0 && h > 0 && pitch >= w * 4 && bytes.len() >= pitch * (h - 1) + w * 4;
-    let mut rgba = Vec::new();
+    let mut pixels = Vec::new();
     if fits {
-        rgba = vec![0u8; w * h * 4];
+        pixels = vec![Color32::BLACK; w * h];
+        // SAFETY: Color32 is repr(C) [u8; 4]: a byte view of the new buffer
+        let rgba =
+            unsafe { std::slice::from_raw_parts_mut(pixels.as_mut_ptr().cast::<u8>(), w * h * 4) };
         for y in 0..h {
             let row = &bytes[y * pitch..][..w * 4];
             let dst_row = &mut rgba[y * w * 4..][..w * 4];
@@ -679,7 +693,25 @@ unsafe extern "C" fn cb_display(opaque: *mut c_void, _pic: *mut c_void) {
     *video.latest.lock() = Some(Frame {
         width: w,
         height: h,
-        rgba,
+        pixels,
     });
     (video.on_frame)();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_bytes_are_rgba() {
+        let f = Frame {
+            width: 2,
+            height: 1,
+            pixels: vec![
+                Color32::from_rgb(1, 2, 3),
+                Color32::from_rgba_premultiplied(4, 5, 6, 255),
+            ],
+        };
+        assert_eq!(f.rgba(), [1, 2, 3, 255, 4, 5, 6, 255]);
+    }
 }
