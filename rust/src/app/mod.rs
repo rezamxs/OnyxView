@@ -186,6 +186,8 @@ pub struct OnyxApp {
     sidebar_focus: bool,
     sidebar_sel: usize,
     scroll_to_current: bool,
+    /// the playlist's visible height last frame (re-scroll after a resize)
+    sidebar_view_h: f32,
     format_window: bool,
     custom_mode: Option<&'static str>,
     custom_text: String,
@@ -266,6 +268,7 @@ impl OnyxApp {
             sidebar_focus: false,
             sidebar_sel: 0,
             scroll_to_current: false,
+            sidebar_view_h: 0.0,
             format_window: false,
             custom_mode: None,
             custom_text: String::new(),

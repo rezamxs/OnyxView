@@ -4,9 +4,22 @@ use super::*;
 
 impl OnyxApp {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        // the header reads right to left in Persian: title right, close left
+        let (row, rest) = if self.prefs.lang == Lang::Fa {
+            (
+                Layout::right_to_left(Align::Center),
+                Layout::left_to_right(Align::Center),
+            )
+        } else {
+            (
+                Layout::left_to_right(Align::Center),
+                Layout::right_to_left(Align::Center),
+            )
+        };
+        let header = vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(header, row, |ui| {
             ui.label(self.text(self.t("playlist"), 15.0, Color32::WHITE));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.with_layout(rest, |ui| {
                 let close = self
                     .icons
                     .image("x", 16.0)
@@ -117,6 +130,20 @@ impl OnyxApp {
                 }
             }
         });
+        // the window resized under the list (e.g. it fitted itself to a
+        // photo after the first frame): bring the current file back into
+        // view if the new height cut it off; a manual scroll stays put
+        // otherwise
+        let view_h = resp.inner_rect.height();
+        if (view_h - self.sidebar_view_h).abs() > 1.0 {
+            self.sidebar_view_h = view_h;
+            let top = self.sidebar_sel as f32 * (row_h + ui.spacing().item_spacing.y);
+            let shown = resp.state.offset().y;
+            if top < shown || top + row_h > shown + view_h {
+                self.scroll_to_current = true;
+                ui.ctx().request_repaint();
+            }
+        }
         let fresh = self.book.to_queue(wanted.iter().map(String::as_str));
         self.thumbs.push(fresh);
         if resp.inner_rect.contains(
