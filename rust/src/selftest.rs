@@ -4,9 +4,10 @@
 //! decoders and the bundled libVLC, writes a JSON report and exits
 //! (0 = all good). Files named `broken*` must FAIL cleanly; all others must
 //! work. Video frames must arrive as non-flat RGBA that fits the screen; see
-//! `check_media` for the per-file checks. `perf-*` files are played for real
-//! to check that playback keeps real time (see `check_realtime`). Never used
-//! by a normal launch.
+//! `check_media` for the per-file checks (through vmem: the frames are
+//! inspected). `perf-*` files are played for real through libVLC's NATIVE
+//! output into a window, as the app plays them, to check that playback keeps
+//! real time (see `check_realtime`). Never used by a normal launch.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -18,9 +19,10 @@ use serde_json::{Map, Value, json};
 
 use crate::lightmode;
 use crate::media;
+use crate::native::HeadlessWindow;
 use crate::playlist::{self, Kind};
 use crate::subtitles;
-use crate::vlc::{Engine, Frame, OpenOpts, State};
+use crate::vlc::{Engine, Frame, OpenOpts, Output, State};
 
 /// What one playback showed.
 #[derive(Default)]
@@ -172,12 +174,15 @@ fn nominal_fps(name: &str) -> Option<f64> {
 }
 
 /// Play `path` for real (with sound through the dummy output, like a film)
-/// for `secs` after its first frame and check that it keeps real time:
-/// media clock >= 0.95x the wall clock, frames delivered >= `min_fps_share`
-/// of the nominal rate, at most 5 % of pictures lost (libVLC's count of
-/// late/dropped frames). The numbers go into the report either way.
+/// through libVLC's NATIVE output into a `screen`-sized window, as the app
+/// plays it, for `secs` after its first displayed picture, and check that it
+/// keeps real time on libVLC's own clock and statistics: media clock >= 0.95x
+/// the wall clock, pictures displayed >= `min_fps_share` of the nominal
+/// rate, at most 5 % lost (libVLC's count of late/dropped pictures). The
+/// numbers go into the report either way.
 fn check_realtime(
     engine: &mut Engine,
+    window: &mut Option<Result<HeadlessWindow, String>>,
     path: &Path,
     screen: (u32, u32),
     secs: f64,
@@ -185,46 +190,61 @@ fn check_realtime(
 ) -> Result<String, String> {
     let name = playlist::display_name(path).to_lowercase();
     let fps = nominal_fps(&name).ok_or_else(|| format!("{name}: no frame rate in the name"))?;
-    engine.set_max_size(screen.0, screen.1);
+    let hwnd = window
+        .get_or_insert_with(|| HeadlessWindow::new(screen.0 as i32, screen.1 as i32))
+        .as_ref()
+        .map_err(Clone::clone)?
+        .hwnd();
+    engine.set_output(Output::Native(hwnd));
     let opts = OpenOpts {
         hw: true, // as the app opens it; no GPU on CI = libVLC decodes in software
         ..Default::default()
     };
-    log::info!("self-test: real-time {} at {screen:?}", path.display());
-    engine.play(path, &opts)?;
-    let start = Instant::now();
-    // the clock starts at the first frame (opening and buffering do not count)
-    let (t0, m0, f0) = loop {
-        if engine.timing().frames > 0 && engine.time() > 0 {
-            break (Instant::now(), engine.time(), engine.timing().frames);
+    log::info!(
+        "self-test: real-time {} (native output, {screen:?})",
+        path.display()
+    );
+    let r = engine.play(path, &opts).and_then(|()| {
+        let start = Instant::now();
+        // the clock starts at the first picture shown (opening and buffering do not count)
+        loop {
+            let shown = engine.frame_stats().map_or(0, |s| s.0);
+            if shown > 0 && engine.time() > 0 {
+                break Ok(());
+            }
+            if start.elapsed() > Duration::from_secs(15) || engine.state() == State::Error {
+                break Err(format!(
+                    "no picture shown within 15 s (state {:?}, stats {:?})",
+                    engine.state(),
+                    engine.frame_stats()
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
-        if start.elapsed() > Duration::from_secs(15) || engine.state() == State::Error {
-            engine.stop();
-            return Err(format!("no frame within 15 s (state {:?})", engine.state()));
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    let lost0 = engine.frame_stats().map_or(0, |s| s.1);
-    let mut frame = None;
+    });
+    if let Err(e) = r {
+        engine.stop();
+        engine.set_output(Output::Memory);
+        return Err(e);
+    }
+    let (t0, m0) = (Instant::now(), engine.time());
+    let (shown0, lost0) = engine.frame_stats().unwrap_or((0, 0));
     while t0.elapsed().as_secs_f64() < secs && engine.state() != State::Ended {
         std::thread::sleep(Duration::from_millis(20));
-        // the UI's part: take every frame like the app does
-        if let Some(f) = engine.take_frame() {
-            frame = Some((f.width, f.height));
-        }
     }
     let wall = t0.elapsed().as_secs_f64();
     let media = (engine.time() - m0) as f64 / 1000.0;
-    let t = engine.timing();
     let (shown, lost) = engine.frame_stats().unwrap_or((0, 0));
-    let lost = lost - lost0;
+    let (src_w, src_h) = engine.source_size();
     engine.stop();
+    engine.set_output(Output::Memory);
+    let lost = lost - lost0;
     let rate = media / wall;
-    let got_fps = (t.frames - f0) as f64 / wall;
+    let got_fps = (shown - shown0) as f64 / wall;
     let detail = format!(
-        "{wall:.1} s: clock {rate:.3}x, {got_fps:.1}/{fps} fps delivered, {lost} lost of {shown}, \
-         RGBA {frame:?}, convert {:.1} ms avg / {:.1} max, copy {:.2} ms",
-        t.convert_avg_ms, t.convert_max_ms, t.copy_avg_ms
+        "native output, {wall:.1} s: clock {rate:.3}x, {got_fps:.1}/{fps} fps displayed, \
+         {lost} lost of {shown}, video {src_w}x{src_h} in a {}x{} window",
+        screen.0, screen.1
     );
     log::info!("self-test: {name}: {detail}");
     let mut bad = Vec::new();
@@ -232,15 +252,10 @@ fn check_realtime(
         bad.push(format!("media clock ran at {rate:.3}x real time"));
     }
     if got_fps < fps * min_fps_share {
-        bad.push(format!("only {got_fps:.1} of {fps} fps delivered"));
+        bad.push(format!("only {got_fps:.1} of {fps} fps displayed"));
     }
     if lost as f64 > 0.05 * (shown.max(1) as f64) {
         bad.push(format!("{lost} pictures lost"));
-    }
-    if frame.is_none_or(|(w, h)| w > screen.0 as usize || h > screen.1 as usize) {
-        bad.push(format!(
-            "frame {frame:?} does not fit the screen {screen:?}"
-        ));
     }
     if bad.is_empty() {
         Ok(detail)
@@ -255,6 +270,7 @@ fn check_realtime(
 /// and again at most 1280 px in light mode.
 fn check_media(
     engine: &mut Engine,
+    window: &mut Option<Result<HeadlessWindow, String>>,
     frames: &AtomicUsize,
     path: &Path,
     video: bool,
@@ -273,10 +289,11 @@ fn check_media(
     };
     if name.starts_with("perf-") {
         // 1080p on the reported 1366x768 laptop screen; 4K on a 1080p screen
+        // (one window for both, at the laptop's size)
         return if name.contains("2160p") {
-            check_realtime(engine, path, (1920, 1080), 6.0, 0.8)
+            check_realtime(engine, window, path, SCREEN, 6.0, 0.8)
         } else {
-            check_realtime(engine, path, SCREEN, 10.0, 0.9)
+            check_realtime(engine, window, path, SCREEN, 10.0, 0.9)
         };
     }
     engine.set_max_size(SCREEN.0, SCREEN.1);
@@ -343,6 +360,8 @@ pub fn run(inputs: &[PathBuf], report: &Path) -> ExitCode {
     let mut engine = Engine::new(move || {
         counter.fetch_add(1, Ordering::SeqCst);
     });
+    // the native output's window, made for the first perf-* file
+    let mut window = None;
     let vlc = match &engine {
         Ok(_) => "ok".to_string(),
         Err(e) => {
@@ -361,7 +380,7 @@ pub fn run(inputs: &[PathBuf], report: &Path) -> ExitCode {
                 })
             }
             Kind::Video | Kind::Audio => match engine.as_mut() {
-                Ok(e) => check_media(e, &frames, path, kind == Kind::Video),
+                Ok(e) => check_media(e, &mut window, &frames, path, kind == Kind::Video),
                 Err(e) => Err(e.clone()),
             },
             Kind::Unsupported => continue,
@@ -384,7 +403,8 @@ pub fn run(inputs: &[PathBuf], report: &Path) -> ExitCode {
         log::error!("self-test report could not be written: {e}");
         return ExitCode::FAILURE;
     }
-    drop(engine);
+    drop(engine); // libVLC first, then the window it drew into
+    drop(window);
     if ok {
         ExitCode::SUCCESS
     } else {

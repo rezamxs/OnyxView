@@ -109,7 +109,7 @@ jobs:
           }
           "self-test passed"
 
-      - name: GUI smoke test (window opens, draws video frames, closes)
+      - name: GUI smoke test (window opens, plays video, closes)
         env:
           ONYXVIEW_VLC_ARGS: --aout=adummy
           ONYXVIEW_SMOKE_SECONDS: "8"
@@ -152,15 +152,20 @@ jobs:
           Copy-Item mesa\x64\*.dll dist-gl\OnyxView\
           Get-ChildItem mesa\x64\*.dll | ForEach-Object { $_.Name }
 
-      - name: GUI real-time playback (1080p24 film with sound, whole UI path)
+      - name: GUI real-time playback (1080p24 film with sound, whole app)
         env:
           ONYXVIEW_VLC_ARGS: --aout=adummy
           ONYXVIEW_SMOKE_SECONDS: "10"
           GALLIUM_DRIVER: llvmpipe
         run: |
-          # The headless self-test already checked libVLC's side (perf-*);
-          # this one includes the UI: every frame moved into the GPU texture
-          # and drawn, on OpenGL (as on real PCs) and on wgpu/WARP.
+          # The app plays video through libVLC's NATIVE output (Direct3D into
+          # a child window; egui only draws the bar), so the gate is libVLC's
+          # own clock and statistics inside the running app: media clock
+          # >= 0.95x wall clock, >= 80 % of the film's pictures displayed,
+          # <= 5 % lost. Run on OpenGL (as on real PCs) and on the wgpu/WARP
+          # fallback; egui's UI fps is reported only (it no longer carries
+          # the video). The in-app drawing (compatibility setting, vmem) is
+          # measured too, report-only.
           function Run-Perf($exe, $name, $extra) {
             $report = Join-Path $PWD "$name-report.json"
             $env:ONYXVIEW_SMOKE = $report
@@ -177,22 +182,30 @@ jobs:
             $r = $raw | ConvertFrom-Json
             $f = $r.perf
             if ($r.view -ne "video" -or -not $f) { throw "the 1080p film was not playing at the end (view=$($r.view))" }
-            $line = "GUI 1080p24 on $($r.renderer): clock {0:N3}x, {1:N1} fps into the texture, UI {2:N1} fps, longest gap {3:N0} ms, {4} lost, frame {5}, UI {6:N2} ms + paint {7:N2} ms per frame" -f `
-              $f.clock_rate, $f.uploaded_fps, $f.ui_fps, $f.max_gap_ms, $f.lost_pictures, ($r.video_frame -join "x"), $f.ui_ms, $f.frame_cpu_ms
+            $lit = if ($r.screen -and $r.screen.picture) { "{0:P0} of the picture lit on screen" -f $r.screen.picture.lit_share } else { "no screen capture" }
+            $line = "GUI 1080p24 on $($r.renderer), $($r.output) output: clock {0:N3}x, {1:N1} fps displayed by libVLC, {2} lost, {3:N1} fps into the texture, UI {4:N1} fps, longest UI gap {5:N0} ms, video {6}, UI {7:N2} ms + paint {8:N2} ms per frame, {9}" -f `
+              $f.clock_rate, $f.displayed_fps, $f.lost_pictures, $f.uploaded_fps, $f.ui_fps, $f.max_gap_ms, ($r.video_frame -join "x"), $f.ui_ms, $f.frame_cpu_ms, $lit
             Write-Host $line
             "### $line" >> $env:GITHUB_STEP_SUMMARY
             return @($r, $f, $line)
           }
+          function Check-Native($r, $f, $line) {
+            if ($r.output -ne "native" -or $r.native_window -ne "shown") { throw "the film did not play through the native output (output=$($r.output), window=$($r.native_window)): $line" }
+            if ($f.clock_rate -lt 0.95) { throw "playback slower than real time: $line" }
+            if ($f.displayed_fps -lt 0.8 * 24) { throw "libVLC displayed too few pictures: $line" }
+            if ($f.lost_pictures -gt 0.05 * [Math]::Max(1, $f.displayed)) { throw "libVLC lost pictures: $line" }
+          }
           $r, $f, $line = Run-Perf "dist-gl\OnyxView\OnyxView.exe" "perf-gl" @{}
           if ($r.renderer -ne "glow") { throw "Mesa's OpenGL did not load: $line" }
-          if ($f.clock_rate -lt 0.95) { throw "playback slower than real time: $line" }
-          if ($f.uploaded_fps -lt 0.8 * 24) { throw "the UI did not keep up with the film: $line" }
-          if ($r.video_frame[0] -gt $f.frame_cap[0] -or $r.video_frame[1] -gt $f.frame_cap[1]) { throw "frames bigger than the screen: $line" }
+          Check-Native $r $f $line
           # the shipped app on this runner: OpenGL fails, it restarts on wgpu
-          # (WARP); a wgpu fallback inside the same process ran at 4 fps
+          # (WARP); egui's own fps there is reported only
           $r, $f, $line = Run-Perf "dist\OnyxView\OnyxView.exe" "perf" @{}
           if ($r.renderer -ne "wgpu") { throw "expected the wgpu fallback here: $line" }
-          if ($f.uploaded_fps -lt 0.8 * 24) { throw "the wgpu fallback did not keep up with the film: $line" }
+          Check-Native $r $f $line
+          # compatibility setting: frames drawn by egui (vmem), report-only
+          $r, $f, $line = Run-Perf "dist-gl\OnyxView\OnyxView.exe" "perf-gl-vmem" @{ ONYXVIEW_VIDEO_OUT = "vmem" }
+          if ($r.output -ne "memory") { throw "ONYXVIEW_VIDEO_OUT=vmem did not select the in-app drawing: $line" }
 
       - name: GUI smoke test in Persian on a photo (layout screenshot)
         env:
@@ -215,7 +228,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: OnyxView-ci-screenshots
-          path: "*-report.png"
+          path: |
+            *-report.png
+            *-report.screen.png
           retention-days: 14
           if-no-files-found: warn
 

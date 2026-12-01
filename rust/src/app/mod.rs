@@ -412,7 +412,13 @@ impl OnyxApp {
             "index": self.index,
             "failed": failed,
             "view": view,
-            "video_frame": self.video_size,
+            // the picture's size: RGBA frames drawn by the app, or (native
+            // output) the video's own size libVLC reports
+            "video_frame": if self.native_video() {
+                [self.video_aspect.0 as usize, self.video_aspect.1 as usize]
+            } else {
+                self.video_size
+            },
             "output": match &self.engine {
                 Some(Ok(e)) => match e.output() {
                     vlc::Output::Native(_) => "native",
