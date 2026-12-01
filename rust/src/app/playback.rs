@@ -120,7 +120,7 @@ impl OnyxApp {
         } else {
             Vec::new()
         };
-        let sub_encoding = subs.first().and_then(|s| subtitles::file_encoding(s));
+        let sub_encoding = subtitles::encoding_for(&subs);
         self.hw_retried = false;
         self.media_progress = false;
         self.media_path = Some(path.to_path_buf());
@@ -625,11 +625,10 @@ impl OnyxApp {
             dlg = dlg.set_directory(dir);
         }
         let Some(file) = dlg.pick_file() else { return };
-        let enc = subtitles::file_encoding(&file);
         self.reopen(|o| {
             o.subs.retain(|s| s != &file);
             o.subs.insert(0, file);
-            o.sub_encoding = enc;
+            o.sub_encoding = subtitles::encoding_for(&o.subs);
         });
     }
 }

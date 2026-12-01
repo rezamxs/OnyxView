@@ -25,7 +25,7 @@ pub struct OpenOpts {
     pub start_ms: i64,
     /// subtitle files to load, best first (the first one is shown)
     pub subs: Vec<PathBuf>,
-    /// e.g. "Windows-1256" for legacy text subtitles
+    /// e.g. "Windows-1256" for legacy text subtitles (applies to all of `subs`)
     pub sub_encoding: Option<&'static str>,
     /// hardware decoding (DXVA2), libVLC copies frames back to RAM
     pub hw: bool,

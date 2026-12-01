@@ -173,7 +173,7 @@ fn check_media(
         Vec::new()
     };
     let mut opts = OpenOpts {
-        sub_encoding: subs.first().and_then(|s| subtitles::file_encoding(s)),
+        sub_encoding: subtitles::encoding_for(&subs),
         subs: subs.clone(),
         hw: video,
         ..Default::default()

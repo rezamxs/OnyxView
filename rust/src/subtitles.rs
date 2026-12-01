@@ -64,6 +64,14 @@ pub fn file_encoding(path: &Path) -> Option<&'static str> {
     std::fs::read(path).ok().and_then(|b| legacy_encoding(&b))
 }
 
+/// The one encoding libVLC gets for ALL subtitle files of a video: the
+/// legacy one when ANY of them needs it. Files that are valid UTF-8 still
+/// read as UTF-8 (libVLC's subsdec-autodetect-utf8, on by default), so an
+/// English `Film.srt` in UTF-8 next to a Windows-1256 `Film.fa.srt` both work.
+pub fn encoding_for(subs: &[PathBuf]) -> Option<&'static str> {
+    subs.iter().find_map(|s| file_encoding(s))
+}
+
 /// A libVLC slave URI for a local file (`file:///C:/a%20b.srt`).
 pub fn file_uri(path: &Path) -> String {
     let s = path.to_string_lossy().replace('\\', "/");
@@ -129,6 +137,17 @@ mod tests {
             legacy_encoding(&[0xD3, 0xE1, 0xC7, 0xE3]),
             Some("Windows-1256")
         );
+    }
+
+    #[test]
+    fn one_legacy_file_sets_the_encoding() {
+        let dir = tempfile::tempdir().unwrap();
+        let (utf8, legacy) = (dir.path().join("a.srt"), dir.path().join("a.fa.srt"));
+        std::fs::write(&utf8, "سلام".as_bytes()).unwrap();
+        std::fs::write(&legacy, [0xD3, 0xE1, 0xC7, 0xE3]).unwrap();
+        assert_eq!(encoding_for(std::slice::from_ref(&utf8)), None);
+        assert_eq!(encoding_for(&[utf8, legacy]), Some("Windows-1256"));
+        assert_eq!(encoding_for(&[]), None);
     }
 
     #[test]
