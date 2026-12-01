@@ -2,14 +2,24 @@
 //! (`libvlc.dll` + `libvlccore.dll` + `plugins\`), so a missing or broken
 //! libVLC only disables video/audio instead of stopping the app.
 //!
-//! Frames come back through libVLC's memory callbacks ("vmem") as RGBA,
-//! scaled by libVLC to fit the SCREEN (`set_max_size`; 1280 px in light
+//! Two video outputs (`Output`):
+//!
+//! * **Native** (the default in the app, as in the Python app): libVLC draws
+//!   the picture itself through Direct3D, on its own threads, into a window
+//!   of ours (`libvlc_media_player_set_hwnd`, see `native.rs`). No frame
+//!   passes through the app and the UI's repaint rate does not matter.
+//! * **Memory** (self-test frame checks, and the "draw video in the app"
+//!   compatibility setting): frames come back through libVLC's memory
+//!   callbacks ("vmem") as RGBA,
+//!   scaled by libVLC to fit the SCREEN (`set_max_size`; 1280 px in light
 //! mode) in the same pass that converts YUV to RGBA: a 1080p film on a
 //! 1366x768 laptop costs half the pixels, a 4K one an eighth, in the
 //! conversion, the copy and the texture upload. egui scales them on the GPU
-//! to the window. The Python app
-//! embedded libVLC's own child window instead, which swallowed mouse input
-//! and needed cursor polling — drawing the frame ourselves removes that.
+//! to the window.
+//!
+//! libVLC's mouse and key handling is off in both: with it off, libVLC 3
+//! creates its video windows disabled, so input reaches the app (the Python
+//! app's embedded window swallowed it).
 
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
 use std::path::{Path, PathBuf};
@@ -35,6 +45,15 @@ pub struct OpenOpts {
     pub hw: bool,
     /// cheaper decoding for slow PCs (skip loop filter, hurry up, drop frames)
     pub light: bool,
+}
+
+/// Where libVLC puts the picture (see the module docs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Output {
+    /// libVLC's own Direct3D output into this window (an HWND)
+    Native(isize),
+    /// RGBA frames through the vmem callbacks (`take_frame`)
+    Memory,
 }
 
 /// An audio or subtitle track; id -1 is "off".
@@ -126,6 +145,10 @@ struct Fns {
     ),
     video_set_format_callbacks: unsafe extern "C" fn(Inst, Option<FormatCb>, Option<CleanupCb>),
     video_get_size: unsafe extern "C" fn(Inst, c_uint, *mut c_uint, *mut c_uint) -> c_int,
+    mp_set_hwnd: unsafe extern "C" fn(Inst, *mut c_void),
+    video_set_mouse_input: unsafe extern "C" fn(Inst, c_uint),
+    video_set_key_input: unsafe extern "C" fn(Inst, c_uint),
+    video_set_aspect_ratio: unsafe extern "C" fn(Inst, *const c_char),
     media_add_option: unsafe extern "C" fn(Inst, *const c_char),
     mp_add_slave: unsafe extern "C" fn(Inst, c_int, *const c_char, bool) -> c_int,
     video_track_count: unsafe extern "C" fn(Inst) -> c_int,
@@ -216,6 +239,9 @@ pub struct Engine {
     /// subtitle files to attach once playback runs (see attach_subs),
     /// with whether each is the one to show
     pending_subs: Mutex<Vec<(PathBuf, bool)>>,
+    output: Output,
+    /// the forced picture shape ("16:9"), None = the video's own
+    aspect: Option<String>,
     video: Arc<Video>,
     _lib: Library, // keeps the function pointers above valid; dropped last
 }
@@ -286,6 +312,10 @@ impl Engine {
             video_set_callbacks: sym!("libvlc_video_set_callbacks"),
             video_set_format_callbacks: sym!("libvlc_video_set_format_callbacks"),
             video_get_size: sym!("libvlc_video_get_size"),
+            mp_set_hwnd: sym!("libvlc_media_player_set_hwnd"),
+            video_set_mouse_input: sym!("libvlc_video_set_mouse_input"),
+            video_set_key_input: sym!("libvlc_video_set_key_input"),
+            video_set_aspect_ratio: sym!("libvlc_video_set_aspect_ratio"),
             media_add_option: sym!("libvlc_media_add_option"),
             mp_add_slave: sym!("libvlc_media_player_add_slave"),
             video_track_count: sym!("libvlc_video_get_track_count"),
@@ -363,6 +393,10 @@ impl Engine {
         unsafe {
             (f.video_set_callbacks)(mp, Some(cb_lock), Some(cb_unlock), Some(cb_display), opaque);
             (f.video_set_format_callbacks)(mp, Some(cb_format), Some(cb_cleanup));
+            // the app handles mouse and keys; libVLC 3 then creates its
+            // native video windows disabled (input falls through to ours)
+            (f.video_set_mouse_input)(mp, 0);
+            (f.video_set_key_input)(mp, 0);
         }
         Ok(Self {
             f,
@@ -370,9 +404,61 @@ impl Engine {
             mp,
             media: std::ptr::null_mut(),
             pending_subs: Mutex::new(Vec::new()),
+            output: Output::Memory,
+            aspect: None,
             video,
             _lib: lib,
         })
+    }
+
+    /// Where the NEXT file's picture goes. Native: libVLC picks its own
+    /// output (Direct3D 11, else Direct3D 9) and draws into `hwnd`; Memory:
+    /// RGBA frames through vmem (the callbacks set in `new`).
+    pub fn set_output(&mut self, out: Output) {
+        if out == self.output {
+            return;
+        }
+        // SAFETY: live player; set_hwnd resets libVLC's "vout" to automatic,
+        // set_callbacks sets it back to vmem (the opaque pointer is `video`)
+        unsafe {
+            match out {
+                Output::Native(hwnd) => (self.f.mp_set_hwnd)(self.mp, hwnd as *mut c_void),
+                Output::Memory => {
+                    let opaque = Arc::as_ptr(&self.video) as *mut c_void;
+                    (self.f.video_set_callbacks)(
+                        self.mp,
+                        Some(cb_lock),
+                        Some(cb_unlock),
+                        Some(cb_display),
+                        opaque,
+                    );
+                    (self.f.video_set_format_callbacks)(self.mp, Some(cb_format), Some(cb_cleanup));
+                }
+            }
+        }
+        self.output = out;
+    }
+
+    pub fn output(&self) -> Output {
+        self.output
+    }
+
+    /// Force the picture's shape ("16:9": libVLC stretches it to that), or
+    /// None for the video's own. Native output only (vmem frames are shaped
+    /// by the app); applies at once.
+    pub fn set_aspect(&mut self, ratio: Option<&str>) {
+        if self.aspect.as_deref() == ratio {
+            return;
+        }
+        let c = ratio.and_then(|r| CString::new(r).ok());
+        // SAFETY: live player; NULL = default, else a C string libVLC copies
+        unsafe {
+            (self.f.video_set_aspect_ratio)(
+                self.mp,
+                c.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
+            )
+        };
+        self.aspect = ratio.map(String::from);
     }
 
     /// Start playing `path` (replaces the current media).
@@ -388,10 +474,17 @@ impl Engine {
                 errmsg(&self.f)
             ));
         }
-        // DXVA2, not "any": libVLC 3's D3D11VA path crashed (access violation)
-        // with our vmem output on CI. ONYXVIEW_HW overrides it for diagnostics.
+        // Native output: libVLC's own choice ("any" = D3D11VA straight into
+        // the Direct3D 11 output, DXVA2 into Direct3D 9; no copy back to RAM),
+        // as VLC itself and the Python app play. vmem: DXVA2, not "any" —
+        // libVLC 3's D3D11VA copy-back crashed (access violation) on CI.
+        // ONYXVIEW_HW overrides it for diagnostics.
+        let default_hw = match self.output {
+            Output::Native(_) => "any",
+            Output::Memory => "dxva2",
+        };
         let hw = match o.hw {
-            true => std::env::var("ONYXVIEW_HW").unwrap_or_else(|_| "dxva2".into()),
+            true => std::env::var("ONYXVIEW_HW").unwrap_or_else(|_| default_hw.into()),
             false => "none".into(),
         };
         let mut opts = vec![format!(":avcodec-hw={hw}")];
@@ -439,9 +532,9 @@ impl Engine {
 
     /// Stop and drop the media (blocks until libVLC's threads have stopped).
     pub fn stop(&mut self) {
+        self.stop_player();
         // SAFETY: live player; a null media detaches the current one
         unsafe {
-            (self.f.mp_stop)(self.mp);
             (self.f.mp_set_media)(self.mp, std::ptr::null_mut());
             if !self.media.is_null() {
                 (self.f.media_release)(self.media);
@@ -461,6 +554,33 @@ impl Engine {
         ] {
             n.store(0, Ordering::Relaxed);
         }
+    }
+
+    /// libvlc_media_player_stop, which waits for libVLC's threads. With the
+    /// native output libVLC's window thread may send a message to our
+    /// window (its parent) while it shuts down; when the caller owns that
+    /// window (the UI thread) it must keep answering sent messages while it
+    /// waits, or both threads wait for each other.
+    fn stop_player(&self) {
+        let mp = self.mp as usize;
+        let stop = self.f.mp_stop;
+        if !matches!(self.output, Output::Native(_)) || !cfg!(windows) {
+            // SAFETY: live player
+            unsafe { stop(mp as Inst) };
+            return;
+        }
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                // SAFETY: live player; libVLC's API is thread-safe
+                unsafe { stop(mp as Inst) };
+                done.store(true, Ordering::Release);
+            });
+            while !done.load(Ordering::Acquire) {
+                answer_sent_messages();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
     }
 
     /// What the frames of the current file cost so far.
@@ -646,15 +766,37 @@ impl Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        // SAFETY: stop() joins libVLC's threads, so no callback runs after
+        self.stop_player();
+        // SAFETY: stop joined libVLC's threads, so no callback runs after
         // it; then player and instance are released exactly once.
         unsafe {
-            (self.f.mp_stop)(self.mp);
             if !self.media.is_null() {
                 (self.f.media_release)(self.media);
             }
             (self.f.mp_release)(self.mp);
             (self.f.release)(self.inst);
+        }
+    }
+}
+
+/// Handle messages other threads SEND to this thread's windows (only those:
+/// posted input stays queued for the UI), see `Engine::stop_player`.
+fn answer_sent_messages() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            MSG, PM_NOREMOVE, PM_QS_SENDMESSAGE, PeekMessageW,
+        };
+        // SAFETY: PeekMessage delivers pending sent messages as a side effect
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            PeekMessageW(
+                &mut msg,
+                std::ptr::null_mut(),
+                0,
+                0,
+                PM_NOREMOVE | PM_QS_SENDMESSAGE,
+            );
         }
     }
 }

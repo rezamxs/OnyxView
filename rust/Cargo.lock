@@ -2316,6 +2316,7 @@ dependencies = [
  "log",
  "lru",
  "parking_lot",
+ "raw-window-handle",
  "resvg",
  "rfd",
  "serde",

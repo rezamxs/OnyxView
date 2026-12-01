@@ -10,6 +10,7 @@ pub mod lightmode;
 pub mod logging;
 pub mod logic;
 pub mod media;
+pub mod native;
 pub mod playlist;
 pub mod resume;
 pub mod selftest;
