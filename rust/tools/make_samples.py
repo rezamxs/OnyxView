@@ -70,6 +70,14 @@ def main(out: Path) -> None:
         "clip-av1.mkv": [v + ["-c:v", enc, *extra] for enc, extra in (
             ("libsvtav1", ["-preset", "12"]), ("libaom-av1", ["-cpu-used", "8"]), ("librav1e", ["-speed", "10"]))],
         "clip-4k.mp4": [v4k + ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]],
+        # real-time playback checks (self-test check_realtime): film-like
+        # 1080p24 and 4K30 H.264 with grain (a real decode load) and sound
+        "perf-1080p24.mp4": [["-f", "lavfi", "-i", "testsrc2=duration=12:size=1920x1080:rate=24,noise=alls=12:allf=t",
+                              "-f", "lavfi", "-i", "sine=duration=12"]
+                             + ["-c:v", "libx264", "-preset", "veryfast", "-b:v", "8M", "-pix_fmt", "yuv420p", "-c:a", "aac"]],
+        "perf-2160p30.mp4": [["-f", "lavfi", "-i", "testsrc2=duration=8:size=3840x2160:rate=30,noise=alls=8:allf=t",
+                              "-f", "lavfi", "-i", "sine=duration=8"]
+                             + ["-c:v", "libx264", "-preset", "ultrafast", "-b:v", "25M", "-pix_fmt", "yuv420p", "-c:a", "aac"]],
         "tracks.mkv": [v + a + a2 + ["-i", str(out / "embedded.srt"), "-i", str(out / "embedded.ass"),
                                      "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3", "-map", "4",
                                      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-c:s:0", "srt", "-c:s:1", "ass"]],

@@ -40,10 +40,34 @@ history. `release.yml` builds the Rust app.
   with a message instead of stopping the app (images keep working).
 
 Cost: libVLC's plugin folder is bigger than a minimal libmpv, and frames go
-decoder -> RAM -> GPU texture. Frames arrive at the video's own size, up to
-the GPU's largest texture (1280 px in light mode, below); hardware decoding
-(DXVA2) copies its surfaces back to RAM through VLC's `d3d9` /
-`d3d11` surface converters, which `package.ps1` ships.
+decoder -> RAM -> GPU texture. To keep that path cheap enough for real-time
+playback on a weak laptop:
+
+- **Frames fit the screen, not the video.** libVLC scales while it converts
+  YUV to RGBA (one swscale pass), to the monitor's size in physical pixels
+  (`frame_cap`; within the GPU's texture limit; 1280 px in light mode).
+  Fullscreen shows them 1:1. A 1080p film on a 1366x768 screen moves half
+  the pixels per frame, a 4K one an eighth.
+- **One memcpy per frame.** Rows are unpadded (frame width a multiple of 8),
+  the copy out of libVLC's buffer is a single `copy_from_slice` into a
+  zero-page allocation, and the alpha pass only runs when the converter did
+  not already write opaque alpha.
+- **The GPU texture is updated, not recreated.** Same-size frames go through
+  `set_partial` (glTexSubImage2D / wgpu `write_texture`); a full `set`
+  made egui-wgpu create a new texture and bind group every frame and glow
+  reallocate the texture storage.
+- **The frost behind the bar** is refreshed once a second while a video
+  plays, and not at all while the bar is hidden.
+- **Measured in CI:** `perf-1080p24.mp4` (at 1366x768) and
+  `perf-2160p30.mp4` (at 1920x1080) play for 10 / 6 s in the headless
+  self-test, which fails when the media clock runs below 0.95x real time,
+  fewer than 90 % / 80 % of the frames arrive, or more than 5 % are lost;
+  a GUI run plays the 1080p film through the whole UI path and fails below
+  0.95x or 80 % of the frames reaching the texture. The numbers are in the
+  job summary.
+
+Hardware decoding (DXVA2) copies its surfaces back to RAM through VLC's
+`d3d9` / `d3d11` surface converters, which `package.ps1` ships.
 
 ## Parity with the Python app
 

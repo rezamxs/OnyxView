@@ -142,6 +142,7 @@ impl Backdrop {
 
     pub fn set(&mut self, ctx: &egui::Context, img: ColorImage, now: f64) {
         match &mut self.tex {
+            Some(t) if t.size() == img.size => t.set_partial([0, 0], img, TextureOptions::LINEAR),
             Some(t) => t.set(img, TextureOptions::LINEAR),
             None => self.tex = Some(ctx.load_texture("backdrop", img, TextureOptions::LINEAR)),
         }

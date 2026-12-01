@@ -154,13 +154,13 @@ impl OnyxApp {
             self.prefs.muted,
             SPEED_STEPS[self.speed_idx],
         );
-        let max_side = if opts.light {
-            lightmode::LIGHT_MAX_SIDE.min(self.max_tex)
-        } else {
-            self.max_tex
-        };
+        let (mut max_w, mut max_h) = self.frame_cap(&ctx);
+        if opts.light {
+            max_w = max_w.min(lightmode::LIGHT_MAX_SIDE);
+            max_h = max_h.min(lightmode::LIGHT_MAX_SIDE);
+        }
         let r = self.engine(&ctx).and_then(|e| {
-            e.set_max_side(max_side);
+            e.set_max_size(max_w, max_h);
             e.play(&path, &opts)?;
             e.set_volume(vol);
             e.set_mute(muted);
@@ -169,6 +169,7 @@ impl OnyxApp {
         });
         self.open = opts;
         self.drops.reset();
+        self.perf = Perf::default();
         match r {
             Ok(()) => {
                 self.media_active = true;
@@ -181,6 +182,21 @@ impl OnyxApp {
                 false
             }
         }
+    }
+
+    /// The largest video frame worth decoding into: the screen in physical
+    /// pixels (fullscreen shows it 1:1; a window only ever needs less),
+    /// within the GPU's texture limit. Unknown screen: 2560x1440.
+    pub(super) fn frame_cap(&self, ctx: &egui::Context) -> (u32, u32) {
+        let (monitor, ppp) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.monitor_size, v.native_pixels_per_point.unwrap_or(1.0))
+        });
+        let (w, h) = monitor
+            .map(|m| ((m.x * ppp).round() as u32, (m.y * ppp).round() as u32))
+            .filter(|&(w, h)| w >= 320 && h >= 240)
+            .unwrap_or((2560, 1440));
+        (w.min(self.max_tex), h.min(self.max_tex))
     }
 
     /// Reopen the current file at the current position with changed options
@@ -449,20 +465,37 @@ impl OnyxApp {
         {
             if let Some(f) = e.take_frame() {
                 self.video_size = [f.width, f.height];
+                // the frost behind the bar: none in light mode or while the
+                // bar is hidden; a slow refresh while the film runs (it is a
+                // blur, nobody sees it lag) so playback never waits for it
+                let every = if e.state() == vlc::State::Playing {
+                    1.0
+                } else {
+                    theme::Backdrop::REFRESH_S
+                };
                 if self.light_active() {
                     self.backdrop.clear(); // light mode: no frosting work
-                } else if now - self.backdrop.updated_at >= theme::Backdrop::REFRESH_S {
+                } else if !self.controls_hidden && now - self.backdrop.updated_at >= every {
                     let img = theme::frost(f.width, f.height, f.rgba(), 64);
                     self.backdrop.set(ctx, img, now);
                 }
-                // the frame's pixels move into the texture (no copy)
+                // the frame's pixels move into the texture (no copy); same
+                // size = an update of the existing GPU texture, not a new one
+                // (wgpu would otherwise create a texture + bind group per frame)
                 let img = ColorImage::new([f.width, f.height], f.pixels);
                 match &mut self.video_tex {
+                    Some(t) if t.size() == [f.width, f.height] => {
+                        t.set_partial([0, 0], img, TextureOptions::LINEAR)
+                    }
                     Some(t) => t.set(img, TextureOptions::LINEAR),
                     None => {
                         self.video_tex =
                             Some(ctx.load_texture("video", img, TextureOptions::LINEAR))
                     }
+                }
+                self.perf.uploaded += 1;
+                if self.perf.first.is_none() {
+                    self.perf.first = Some((now, e.time()));
                 }
             }
             e.attach_subs();

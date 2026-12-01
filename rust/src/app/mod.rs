@@ -109,6 +109,17 @@ enum View {
     Error(String),
 }
 
+/// Video frames of the current file as the UI saw them (GUI smoke report).
+#[derive(Default)]
+struct Perf {
+    /// frames moved into the video texture
+    uploaded: u64,
+    /// UI frames drawn while the video played
+    ui_frames: u64,
+    /// (UI clock s, media time ms) at the first frame
+    first: Option<(f64, i64)>,
+}
+
 pub struct SmokeTest {
     pub report: PathBuf,
     pub after_s: f64,
@@ -176,6 +187,7 @@ pub struct OnyxApp {
     custom_mode: Option<&'static str>,
     custom_text: String,
     max_tex: u32,
+    perf: Perf,
     smoke: Option<SmokeTest>,
     ctx: egui::Context,
 }
@@ -253,6 +265,7 @@ impl OnyxApp {
             custom_mode: None,
             custom_text: String::new(),
             max_tex: 8192,
+            perf: Perf::default(),
             smoke,
             ctx: ctx.clone(),
         };
@@ -304,6 +317,22 @@ impl OnyxApp {
             View::Media { .. } => "video",
             View::Error(_) => "error",
         };
+        // real-time check: media time against the UI clock since the first frame
+        let perf = match (&self.engine, self.perf.first) {
+            (Some(Ok(e)), Some((t0, m0))) if self.media_active => {
+                let (wall, media) = (now - t0, (e.time() - m0) as f64 / 1000.0);
+                serde_json::json!({
+                    "seconds": wall,
+                    "clock_rate": if wall > 0.0 { media / wall } else { 0.0 },
+                    "uploaded_fps": self.perf.uploaded as f64 / wall.max(0.001),
+                    "ui_fps": self.perf.ui_frames as f64 / wall.max(0.001),
+                    "lost_pictures": e.frame_stats().map(|s| s.1),
+                    "frame_cap": self.frame_cap(ctx),
+                    "timing": e.timing(),
+                })
+            }
+            _ => serde_json::Value::Null,
+        };
         let mut failed: Vec<usize> = self.failed.iter().copied().collect();
         failed.sort_unstable();
         let report = serde_json::json!({
@@ -313,6 +342,7 @@ impl OnyxApp {
             "failed": failed,
             "view": view,
             "video_frame": self.video_size,
+            "perf": perf,
             "dark_theme": theme::is_dark(ctx),
             "button_fill": format!("{:?}", theme::button_fill(ctx).to_array()),
             "vlc": match &self.engine { Some(Ok(_)) => "ok".to_string(), Some(Err(e)) => e.clone(), None => "not started".into() },
@@ -390,6 +420,9 @@ impl eframe::App for OnyxApp {
         let now = ctx.input(|i| i.time);
         self.max_tex = ctx.input(|i| i.max_texture_side) as u32;
         let before = (self.index, self.prefs.lang);
+        if self.perf.first.is_some() {
+            self.perf.ui_frames += 1;
+        }
         self.shortcuts(&ctx, now);
         self.poll(&ctx, now);
 

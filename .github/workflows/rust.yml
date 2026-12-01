@@ -81,7 +81,8 @@ jobs:
           } else { "All optional sample formats were made." }
           # the formats the port promises must really be tested, not skipped
           $required = "clip-4k.mp4", "clip-av1.mkv", "clip-hevc10.mkv", "clip.rmvb", "clip.wmv",
-                      "tracks.mkv", "clip-h264.ts", "clip-sub.ts", "clip-mpeg2.ts", "clip.srt"
+                      "tracks.mkv", "clip-h264.ts", "clip-sub.ts", "clip-mpeg2.ts", "clip.srt",
+                      "perf-1080p24.mp4", "perf-2160p30.mp4"
           $missing = $required | Where-Object { -not (Test-Path (Join-Path selftest-media $_)) }
           if ($missing) { throw "required sample formats were not made: $($missing -join ', ')" }
 
@@ -95,6 +96,12 @@ jobs:
           $null = $p.Handle
           if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "the built app did not finish its self-test within 300 s" }
           if (Test-Path $report) { Get-Content $report -Raw } else { "no report written" }
+          if (Test-Path $report) {
+            # the real-time numbers in the job summary
+            (Get-Content $report -Raw | ConvertFrom-Json).files.PSObject.Properties |
+              Where-Object { $_.Name -like "perf-*" } |
+              ForEach-Object { "### Self-test $($_.Name): $($_.Value.detail)" >> $env:GITHUB_STEP_SUMMARY }
+          }
           if ($p.ExitCode -ne 0) {
             $log = Join-Path $env:LOCALAPPDATA "OnyxView\onyxview.log"
             if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
@@ -129,6 +136,38 @@ jobs:
             throw "GUI smoke test failed (view=$($r.view), vlc=$($r.vlc))"
           }
           "GUI smoke test passed on the $($r.renderer) renderer"
+
+      - name: GUI real-time playback (1080p24 film with sound, whole UI path)
+        env:
+          ONYXVIEW_VLC_ARGS: --aout=adummy
+          ONYXVIEW_SMOKE_SECONDS: "10"
+        run: |
+          # The headless self-test already checked libVLC's side (perf-*);
+          # this one includes the UI: every frame moved into the GPU texture
+          # and drawn. CI has no GPU (software rendering), so the bar is set
+          # for that; a real PC has far more headroom.
+          $report = Join-Path $PWD "perf-report.json"
+          $env:ONYXVIEW_SMOKE = $report
+          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\perf-1080p24.mp4')`"" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the GUI did not close within 120 s" }
+          $log = Join-Path $env:LOCALAPPDATA "OnyxView\onyxview.log"
+          if (-not (Test-Path $report)) {
+            if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
+            throw "no report (exit code $($p.ExitCode))"
+          }
+          $raw = Get-Content $report -Raw
+          $raw
+          $r = $raw | ConvertFrom-Json
+          $f = $r.perf
+          if ($r.view -ne "video" -or -not $f) { throw "the 1080p film was not playing at the end (view=$($r.view))" }
+          $line = "GUI 1080p24 on $($r.renderer): clock {0:N3}x, {1:N1} fps into the texture, UI {2:N1} fps, {3} lost, frame {4}, convert {5:N1} ms avg / {6:N1} max, copy {7:N2} ms" -f `
+            $f.clock_rate, $f.uploaded_fps, $f.ui_fps, $f.lost_pictures, ($r.video_frame -join "x"), $f.timing.convert_avg_ms, $f.timing.convert_max_ms, $f.timing.copy_avg_ms
+          $line
+          "### $line" >> $env:GITHUB_STEP_SUMMARY
+          if ($f.clock_rate -lt 0.95) { throw "playback slower than real time: $line" }
+          if ($f.uploaded_fps -lt 0.8 * 24) { throw "the UI did not keep up with the film: $line" }
+          if ($r.video_frame[0] -gt $f.frame_cap[0] -or $r.video_frame[1] -gt $f.frame_cap[1]) { throw "frames bigger than the screen: $line" }
 
       - name: Zip and measure
         run: |

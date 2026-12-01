@@ -2,16 +2,20 @@
 //! (`libvlc.dll` + `libvlccore.dll` + `plugins\`), so a missing or broken
 //! libVLC only disables video/audio instead of stopping the app.
 //!
-//! Frames come back through libVLC's memory callbacks ("vmem") as RGBA at
-//! the video's own size (up to the GPU's largest texture, or 1280 px in
-//! light mode); egui scales them on the GPU. The Python app
+//! Frames come back through libVLC's memory callbacks ("vmem") as RGBA,
+//! scaled by libVLC to fit the SCREEN (`set_max_size`; 1280 px in light
+//! mode) in the same pass that converts YUV to RGBA: a 1080p film on a
+//! 1366x768 laptop costs half the pixels, a 4K one an eighth, in the
+//! conversion, the copy and the texture upload. egui scales them on the GPU
+//! to the window. The Python app
 //! embedded libVLC's own child window instead, which swallowed mouse input
 //! and needed cursor polling — drawing the frame ourselves removes that.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::time::Instant;
 
 use eframe::egui::Color32;
 use libloading::Library;
@@ -155,6 +159,29 @@ impl Frame {
     }
 }
 
+/// Cost of the frames delivered since the current file started (CI
+/// measures real-time playback with it).
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct Timing {
+    /// frames handed to the UI
+    pub frames: u64,
+    /// libVLC's YUV -> RGBA conversion (+ scaling) into our buffer, lock to unlock
+    pub convert_avg_ms: f64,
+    pub convert_max_ms: f64,
+    /// our copy out of libVLC's buffer, in the display callback
+    pub copy_avg_ms: f64,
+}
+
+#[derive(Default)]
+struct Counters {
+    frames: AtomicU64,
+    locked_at_ns: AtomicU64,
+    convert_ns: AtomicU64,
+    convert_max_ns: AtomicU64,
+    converted: AtomicU64,
+    copy_ns: AtomicU64,
+}
+
 /// Shared between the libVLC video threads and the UI.
 struct Video {
     /// Guards `buf` from libVLC's lock() to unlock() and while display() reads it.
@@ -163,9 +190,18 @@ struct Video {
     /// (frame width, height, pitch in bytes, source width, source height)
     dims: Mutex<(u32, u32, u32, u32, u32)>,
     latest: Mutex<Option<Frame>>,
-    /// longest frame side libVLC may deliver (read when a video starts)
-    max_side: AtomicU32,
+    /// largest frame libVLC may deliver, (width, height) (read when a video starts)
+    max_w: AtomicU32,
+    max_h: AtomicU32,
+    t0: Instant,
+    counters: Counters,
     on_frame: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Video {
+    fn now_ns(&self) -> u64 {
+        self.t0.elapsed().as_nanos() as u64
+    }
 }
 
 // SAFETY: `buf` is only touched between raw.lock() and raw.unlock().
@@ -315,7 +351,10 @@ impl Engine {
             buf: std::cell::UnsafeCell::new(Vec::new()),
             dims: Mutex::new((0, 0, 0, 0, 0)),
             latest: Mutex::new(None),
-            max_side: AtomicU32::new(8192),
+            max_w: AtomicU32::new(8192),
+            max_h: AtomicU32::new(8192),
+            t0: Instant::now(),
+            counters: Counters::default(),
             on_frame: Box::new(on_frame),
         });
         let opaque = Arc::as_ptr(&video) as *mut c_void;
@@ -412,6 +451,32 @@ impl Engine {
         self.pending_subs.lock().clear();
         *self.video.latest.lock() = None;
         *self.video.dims.lock() = (0, 0, 0, 0, 0);
+        let c = &self.video.counters;
+        for n in [
+            &c.frames,
+            &c.convert_ns,
+            &c.convert_max_ns,
+            &c.converted,
+            &c.copy_ns,
+        ] {
+            n.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// What the frames of the current file cost so far.
+    pub fn timing(&self) -> Timing {
+        let c = &self.video.counters;
+        let ms = |ns: u64, n: u64| ns as f64 / 1e6 / n.max(1) as f64;
+        let (frames, converted) = (
+            c.frames.load(Ordering::Relaxed),
+            c.converted.load(Ordering::Relaxed),
+        );
+        Timing {
+            frames,
+            convert_avg_ms: ms(c.convert_ns.load(Ordering::Relaxed), converted),
+            convert_max_ms: ms(c.convert_max_ns.load(Ordering::Relaxed), 1),
+            copy_avg_ms: ms(c.copy_ns.load(Ordering::Relaxed), frames),
+        }
     }
 
     pub fn state(&self) -> State {
@@ -492,9 +557,12 @@ impl Engine {
     pub fn subs_pending(&self) -> bool {
         !self.pending_subs.lock().is_empty()
     }
-    /// Longest side of the frames of the NEXT video (GPU limit / light mode).
-    pub fn set_max_side(&self, px: u32) {
-        self.video.max_side.store(px.max(64), Ordering::Relaxed);
+    /// Largest frame of the NEXT video, in pixels: the screen (capped by the
+    /// GPU's texture limit) or the light-mode size. libVLC scales down to it
+    /// while converting, never up.
+    pub fn set_max_size(&self, w: u32, h: u32) {
+        self.video.max_w.store(w.max(64), Ordering::Relaxed);
+        self.video.max_h.store(h.max(64), Ordering::Relaxed);
     }
     /// (displayed, lost) pictures of the current media, from libVLC's stats.
     pub fn frame_stats(&self) -> Option<(i64, i64)> {
@@ -602,7 +670,19 @@ fn errmsg(f: &Fns) -> String {
     }
 }
 
-/// libVLC asks which format to deliver: RGBA, at most `max_side` a side.
+/// The frame size for a `sw` x `sh` video that must fit `max_w` x `max_h`:
+/// aspect kept, never upscaled, width a multiple of 8 (rows then need no
+/// padding: one memcpy per frame) and height even.
+pub fn frame_size(sw: u32, sh: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    let scale = (max_w as f64 / sw.max(1) as f64)
+        .min(max_h as f64 / sh.max(1) as f64)
+        .min(1.0);
+    // + a hair: 2160 * (768 / 2160) must give 768, not 767.99
+    let px = |side: u32| (side as f64 * scale + 1e-6) as u32;
+    ((px(sw) & !7).max(8), (px(sh) & !1).max(2))
+}
+
+/// libVLC asks which format to deliver: RGBA that fits the screen.
 unsafe extern "C" fn cb_format(
     opaque: *mut *mut c_void,
     chroma: *mut c_char,
@@ -615,16 +695,17 @@ unsafe extern "C" fn cb_format(
     unsafe {
         let video = &*(*opaque as *const Video);
         let (sw, sh) = (*width, *height);
-        let max_side = video.max_side.load(Ordering::Relaxed);
-        let scale = (max_side as f64 / sw.max(sh).max(1) as f64).min(1.0);
-        let (w, h) = (
-            ((sw as f64 * scale) as u32).max(2) & !1,
-            ((sh as f64 * scale) as u32).max(2) & !1,
+        let (w, h) = frame_size(
+            sw,
+            sh,
+            video.max_w.load(Ordering::Relaxed),
+            video.max_h.load(Ordering::Relaxed),
         );
+        log::info!("video {sw}x{sh} delivered as RGBA {w}x{h}");
         std::ptr::copy_nonoverlapping(c"RGBA".as_ptr(), chroma, 4);
         *width = w;
         *height = h;
-        let pitch = (w * 4 + 31) & !31;
+        let pitch = w * 4; // 32-byte aligned: w is a multiple of 8
         *pitches = pitch;
         *lines = (h + 31) & !31;
         // buffer and dims change together under the buffer lock, so
@@ -645,6 +726,8 @@ unsafe extern "C" fn cb_lock(opaque: *mut c_void, planes: *mut *mut c_void) -> *
         let video = &*(opaque as *const Video);
         video.raw.lock();
         *planes = (*video.buf.get()).as_mut_ptr() as *mut c_void;
+        let now = video.now_ns();
+        video.counters.locked_at_ns.store(now, Ordering::Relaxed);
     }
     std::ptr::null_mut()
 }
@@ -654,13 +737,21 @@ unsafe extern "C" fn cb_unlock(
     _pic: *mut c_void,
     _planes: *const *mut c_void,
 ) {
+    // SAFETY: opaque is the Video; paired with the lock taken in cb_lock
+    let video = unsafe { &*(opaque as *const Video) };
+    let c = &video.counters;
+    let took = video.now_ns() - c.locked_at_ns.load(Ordering::Relaxed);
+    c.convert_ns.fetch_add(took, Ordering::Relaxed);
+    c.convert_max_ns.fetch_max(took, Ordering::Relaxed);
+    c.converted.fetch_add(1, Ordering::Relaxed);
     // SAFETY: paired with the lock taken in cb_lock
-    unsafe { (*(opaque as *const Video)).raw.unlock() }
+    unsafe { video.raw.unlock() }
 }
 
 unsafe extern "C" fn cb_display(opaque: *mut c_void, _pic: *mut c_void) {
     // SAFETY: opaque is the Video; buf and dims are read under its lock
     let video = unsafe { &*(opaque as *const Video) };
+    let start = video.now_ns();
     video.raw.lock();
     let (w, h, pitch, ..) = *video.dims.lock();
     let (w, h, pitch) = (w as usize, h as usize, pitch as usize);
@@ -669,21 +760,16 @@ unsafe extern "C" fn cb_display(opaque: *mut c_void, _pic: *mut c_void) {
     // SAFETY: u32 -> u8 view of the same initialised memory
     let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len() * 4) };
     // never panic here (a panic cannot unwind out of a C callback)
-    let fits = w > 0 && h > 0 && pitch >= w * 4 && bytes.len() >= pitch * (h - 1) + w * 4;
+    let fits = w > 0 && h > 0 && pitch == w * 4 && bytes.len() >= w * h * 4;
     let mut pixels = Vec::new();
     if fits {
-        pixels = vec![Color32::BLACK; w * h];
+        // zeroed = calloc: fresh pages, no fill pass before the copy
+        pixels = vec![Color32::TRANSPARENT; w * h];
         // SAFETY: Color32 is repr(C) [u8; 4]: a byte view of the new buffer
         let rgba =
             unsafe { std::slice::from_raw_parts_mut(pixels.as_mut_ptr().cast::<u8>(), w * h * 4) };
-        for y in 0..h {
-            let row = &bytes[y * pitch..][..w * 4];
-            let dst_row = &mut rgba[y * w * 4..][..w * 4];
-            dst_row.copy_from_slice(row);
-            for px in dst_row.as_chunks_mut::<4>().0 {
-                px[3] = 255; // opaque, whatever the converter left in alpha
-            }
-        }
+        rgba.copy_from_slice(&bytes[..w * h * 4]); // rows are unpadded: one memcpy
+        opaque_alpha(rgba, w);
     }
     // SAFETY: paired with the lock above
     unsafe { video.raw.unlock() };
@@ -695,7 +781,28 @@ unsafe extern "C" fn cb_display(opaque: *mut c_void, _pic: *mut c_void) {
         height: h,
         pixels,
     });
+    let c = &video.counters;
+    c.copy_ns
+        .fetch_add(video.now_ns() - start, Ordering::Relaxed);
+    c.frames.fetch_add(1, Ordering::Relaxed);
     (video.on_frame)();
+}
+
+/// Make every pixel opaque, but only when libVLC's converter left another
+/// alpha (swscale writes 255; the first row tells): skips a pass over the
+/// whole frame in the usual case.
+fn opaque_alpha(rgba: &mut [u8], width: usize) {
+    if rgba[..width * 4]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|p| p[3] == 255)
+    {
+        return;
+    }
+    for px in rgba.as_chunks_mut::<4>().0 {
+        px[3] = 255;
+    }
 }
 
 #[cfg(test)]
@@ -713,5 +820,31 @@ mod tests {
             ],
         };
         assert_eq!(f.rgba(), [1, 2, 3, 255, 4, 5, 6, 255]);
+    }
+
+    #[test]
+    fn frames_fit_the_screen() {
+        // 1080p film on a 1366x768 laptop: one pass to screen size
+        assert_eq!(frame_size(1920, 1080, 1366, 768), (1360, 768));
+        // 4K on a 1080p screen
+        assert_eq!(frame_size(3840, 2160, 1920, 1080), (1920, 1080));
+        // never upscaled; width rounded down to a multiple of 8
+        assert_eq!(frame_size(640, 360, 1920, 1080), (640, 360));
+        assert_eq!(frame_size(854, 480, 1920, 1080), (848, 480));
+        // portrait on a landscape screen: the height decides
+        assert_eq!(frame_size(1080, 1920, 1366, 768), (432, 768));
+        // light mode: longest side 1280
+        assert_eq!(frame_size(3840, 2160, 1280, 1280), (1280, 720));
+        assert_eq!(frame_size(3840, 2160, 1366, 768), (1360, 768));
+    }
+
+    #[test]
+    fn alpha_fixed_only_when_needed() {
+        let mut ok = vec![9, 9, 9, 255, 8, 8, 8, 255];
+        opaque_alpha(&mut ok, 2);
+        assert_eq!(ok, [9, 9, 9, 255, 8, 8, 8, 255]);
+        let mut zero = vec![9, 9, 9, 0, 8, 8, 8, 0];
+        opaque_alpha(&mut zero, 2);
+        assert_eq!(zero, [9, 9, 9, 255, 8, 8, 8, 255]);
     }
 }

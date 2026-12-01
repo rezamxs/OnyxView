@@ -3,8 +3,10 @@
 //! and plays every video/audio file of the folder through the shipped
 //! decoders and the bundled libVLC, writes a JSON report and exits
 //! (0 = all good). Files named `broken*` must FAIL cleanly; all others must
-//! work. Video frames must arrive as full-size, non-flat RGBA; see
-//! `check_media` for the per-file checks. Never used by a normal launch.
+//! work. Video frames must arrive as non-flat RGBA that fits the screen; see
+//! `check_media` for the per-file checks. `perf-*` files are played for real
+//! to check that playback keeps real time (see `check_realtime`). Never used
+//! by a normal launch.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -156,6 +158,94 @@ fn try_play(
     }
 }
 
+/// The screen the self-test pretends to have: the 1366x768 laptop the
+/// stutter was reported on (a 1080p film is scaled down while converting).
+const SCREEN: (u32, u32) = (1366, 768);
+
+/// `perf-1080p24.mp4` -> 24.0, `perf-2160p30.mp4` -> 30.0 (the frame rate the sample was made with)
+fn nominal_fps(name: &str) -> Option<f64> {
+    name.split(['.', '-'])
+        .find_map(|part| part.split_once('p').and_then(|(_, fps)| fps.parse().ok()))
+}
+
+/// Play `path` for real (with sound through the dummy output, like a film)
+/// for `secs` after its first frame and check that it keeps real time:
+/// media clock >= 0.95x the wall clock, frames delivered >= `min_fps_share`
+/// of the nominal rate, at most 5 % of pictures lost (libVLC's count of
+/// late/dropped frames). The numbers go into the report either way.
+fn check_realtime(
+    engine: &mut Engine,
+    path: &Path,
+    screen: (u32, u32),
+    secs: f64,
+    min_fps_share: f64,
+) -> Result<String, String> {
+    let name = playlist::display_name(path).to_lowercase();
+    let fps = nominal_fps(&name).ok_or_else(|| format!("{name}: no frame rate in the name"))?;
+    engine.set_max_size(screen.0, screen.1);
+    let opts = OpenOpts {
+        hw: true, // as the app opens it; no GPU on CI = libVLC decodes in software
+        ..Default::default()
+    };
+    log::info!("self-test: real-time {} at {screen:?}", path.display());
+    engine.play(path, &opts)?;
+    let start = Instant::now();
+    // the clock starts at the first frame (opening and buffering do not count)
+    let (t0, m0, f0) = loop {
+        if engine.timing().frames > 0 && engine.time() > 0 {
+            break (Instant::now(), engine.time(), engine.timing().frames);
+        }
+        if start.elapsed() > Duration::from_secs(15) || engine.state() == State::Error {
+            engine.stop();
+            return Err(format!("no frame within 15 s (state {:?})", engine.state()));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let lost0 = engine.frame_stats().map_or(0, |s| s.1);
+    let mut frame = None;
+    while t0.elapsed().as_secs_f64() < secs && engine.state() != State::Ended {
+        std::thread::sleep(Duration::from_millis(20));
+        // the UI's part: take every frame like the app does
+        if let Some(f) = engine.take_frame() {
+            frame = Some((f.width, f.height));
+        }
+    }
+    let wall = t0.elapsed().as_secs_f64();
+    let media = (engine.time() - m0) as f64 / 1000.0;
+    let t = engine.timing();
+    let (shown, lost) = engine.frame_stats().unwrap_or((0, 0));
+    let lost = lost - lost0;
+    engine.stop();
+    let rate = media / wall;
+    let got_fps = (t.frames - f0) as f64 / wall;
+    let detail = format!(
+        "{wall:.1} s: clock {rate:.3}x, {got_fps:.1}/{fps} fps delivered, {lost} lost of {shown}, \
+         RGBA {frame:?}, convert {:.1} ms avg / {:.1} max, copy {:.2} ms",
+        t.convert_avg_ms, t.convert_max_ms, t.copy_avg_ms
+    );
+    log::info!("self-test: {name}: {detail}");
+    let mut bad = Vec::new();
+    if rate < 0.95 {
+        bad.push(format!("media clock ran at {rate:.3}x real time"));
+    }
+    if got_fps < fps * min_fps_share {
+        bad.push(format!("only {got_fps:.1} of {fps} fps delivered"));
+    }
+    if lost as f64 > 0.05 * (shown.max(1) as f64) {
+        bad.push(format!("{lost} pictures lost"));
+    }
+    if frame.is_none_or(|(w, h)| w > screen.0 as usize || h > screen.1 as usize) {
+        bad.push(format!(
+            "frame {frame:?} does not fit the screen {screen:?}"
+        ));
+    }
+    if bad.is_empty() {
+        Ok(detail)
+    } else {
+        Err(format!("{} ({detail})", bad.join(", ")))
+    }
+}
+
 /// Play one video/audio file the way the app opens it and check what the
 /// file name promises: `tracks*` has 2+ audio and 2+ subtitle tracks, a
 /// sidecar subtitle shows up as a track, `*4k*` is delivered at its own size
@@ -178,7 +268,15 @@ fn check_media(
         hw: video,
         ..Default::default()
     };
-    engine.set_max_side(8192);
+    if name.starts_with("perf-") {
+        // 1080p on the reported 1366x768 laptop screen; 4K on a 1080p screen
+        return if name.contains("2160p") {
+            check_realtime(engine, path, (1920, 1080), 6.0, 0.8)
+        } else {
+            check_realtime(engine, path, SCREEN, 10.0, 0.9)
+        };
+    }
+    engine.set_max_size(SCREEN.0, SCREEN.1);
     let p = match try_play(engine, frames, path, video, &opts) {
         Ok(p) => p,
         Err(e) if opts.hw => {
@@ -213,10 +311,14 @@ fn check_media(
         detail += &format!(", RGBA {w}x{h}");
     }
     if video && name.contains("4k") {
-        if p.frame.is_none_or(|(w, _)| w < 3000) {
-            return Err(format!("4K frames came scaled down: {:?}", p.frame));
+        // scaled to the screen while converting, aspect kept
+        if p.frame
+            .is_none_or(|(w, h)| w < 1300 || w > SCREEN.0 as usize || h > SCREEN.1 as usize)
+        {
+            return Err(format!("4K frames not fitted to {SCREEN:?}: {:?}", p.frame));
         }
-        engine.set_max_side(lightmode::LIGHT_MAX_SIDE);
+        let light = lightmode::LIGHT_MAX_SIDE;
+        engine.set_max_size(light, light);
         opts.light = true;
         let light = try_play(engine, frames, path, video, &opts)?;
         match light.frame {
@@ -225,7 +327,6 @@ fn check_media(
             }
             f => return Err(format!("light mode frame not capped: {f:?}")),
         }
-        engine.set_max_side(8192);
     }
     Ok(detail)
 }
@@ -285,5 +386,17 @@ pub fn run(inputs: &[PathBuf], report: &Path) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_rate_from_the_sample_name() {
+        assert_eq!(nominal_fps("perf-1080p24.mp4"), Some(24.0));
+        assert_eq!(nominal_fps("perf-2160p30.mp4"), Some(30.0));
+        assert_eq!(nominal_fps("clip.mp4"), None);
     }
 }
