@@ -10,7 +10,7 @@ history. `release.yml` builds the Rust app.
 
 | Part | Python app | Rust port | Why |
 |---|---|---|---|
-| UI | PySide6 (Qt Widgets) | `eframe`/`egui` 0.37, OpenGL (glow) first, wgpu (DirectX 12 / WARP) as fallback | One small static exe, no Qt DLLs; glow runs on old GPUs, wgpu covers machines without usable OpenGL |
+| UI | PySide6 (Qt Widgets) | `eframe`/`egui` 0.37, OpenGL (glow) first, wgpu (DirectX 12 / WARP) as fallback, started in a fresh process | One small static exe, no Qt DLLs; glow runs on old GPUs, wgpu covers machines without usable OpenGL |
 | Video / audio | libVLC via python-vlc (**not bundled**, user installs VLC), Qt Multimedia fallback | libVLC 3.0.24 loaded at run time with `libloading`, **bundled** and trimmed | See below |
 | Images | Qt image plugins + Pillow + pillow-heif | `image` (jpg/png/bmp/tiff/ico/webp/gif/apng), pure-Rust `heic` (HEIC/HEIF + AVIF via rav1d), `resvg` (SVG) | No native image DLLs; HEIC no longer pulls in libx265 |
 | Persian text | Qt's bidi | `unicode-bidi` + `src/bidi.rs` (visual-order runs, each shaped on its own) | egui lays lines out left to right only |
@@ -58,6 +58,11 @@ playback on a weak laptop:
   reallocate the texture storage.
 - **The frost behind the bar** is refreshed once a second while a video
   plays, and not at all while the bar is hidden.
+- **The wgpu fallback runs in a fresh process.** When OpenGL cannot start,
+  the app relaunches itself with `ONYXVIEW_RENDERER=wgpu` (same files and
+  arguments) instead of opening a second renderer in the same process:
+  that in-process fallback got its repaints late and drew about 4 fps on
+  CI, a fresh wgpu process 23-29 fps.
 - **Measured in CI:** `perf-1080p24.mp4` (at 1366x768) and
   `perf-2160p30.mp4` (at 1920x1080) play for 10 / 6 s in the headless
   self-test, which fails when the media clock runs below 0.95x real time,
@@ -116,9 +121,13 @@ frost blur), `app/playback.rs` (track cycling).
   white thumb that grows under the pointer; the time is in Vazirmatn with
   every digit in a fixed-width cell (tabular figures, no jitter; elapsed
   bright, length dim) instead of a monospace font; menus and tooltips are
-  dark glass with one width for a menu and its submenus.
+  dark glass with one width for a menu and its submenus. The playlist
+  card's header is mirrored in Persian (title right, close left), and the
+  list scrolls the current file back into view when a resize cut it off.
   Over a video or photo each panel shows a blurred, downscaled copy of the
-  picture behind it, refreshed at most every 0.15 s (not in light mode).
+  picture behind it, refreshed once a second while a video plays and at
+  most every 0.15 s otherwise (not in light mode, not while the bar is
+  hidden).
   The app always uses its dark theme, also when Windows is set to light
   (that used to draw white buttons under light icons). **No Mica/Acrylic**:
   real window blur needs a transparent window, which the wgpu DirectX 12
@@ -274,7 +283,9 @@ plugin set changes. Vazirmatn is under the SIL OFL 1.1
 | # | Item | Status |
 |---|------|--------|
 | 1 | Toolbar buttons not blank on a dark/light Windows theme | done: dark theme pinned (unit test + smoke `dark_theme`), every icon renders light (unit test) |
-| 2 | Liquid-glass look, no per-frame allocations | done: frost redone at most every 0.15 s into one reused texture; video frames move into the reused video texture (one allocation per frame, no extra copy) |
+| 2 | Liquid-glass look, no per-frame allocations | done: frost redone into one reused texture (1/s while a video plays, 0.15 s otherwise); video frames go into the existing GPU texture with `set_partial` (one memcpy per frame) |
+| 11 | Video stutter / low fps | done, see root cause below; CI fails below 0.95x clock or 80 % of a 1080p24 film's frames reaching the texture, on OpenGL (Mesa) and on the wgpu fallback |
+| 12 | One glass bottom bar, UI polish | done: top toolbar removed, no scrollbar (controls move into ⋯), Persian mirrored, frameless glass buttons, tabular-digit timecode; CI uploads GUI screenshots (`OnyxView-ci-screenshots`) |
 | 3 | Subtitles: sidecars, track choice, Windows-1256 + UTF-8, RTL | done: attached once playing with a video track, retried until libVLC accepts them (CI `clip-sub.ts` green); 1256 when ANY sidecar needs it; UNC paths |
 | 4 | Audio track selection | done (menu + B) |
 | 5 | Resume across restarts | done: saved by eframe on close (`save` runs before `on_exit`) and every 30 s |
@@ -283,6 +294,19 @@ plugin set changes. Vazirmatn is under the SIL OFL 1.1
 | 8 | Auto light mode | done: one switch per session, never toggles back |
 | 9 | CI formats | done; CI now FAILS when a promised sample format could not be made |
 | 10 | `app/` split + docs | done |
+
+**Stutter root cause.** Four costs added up per video frame: frames were
+delivered at the film's full resolution (a 4K film moved 33 MB per frame
+even on a 1366x768 screen); each frame was allocated and copied again
+(padded rows, a second copy for alpha); the texture was replaced with a
+full `set` every frame, which made egui-wgpu create a new texture and bind
+group (and glow reallocate storage); and the frost blur behind the bar was
+recomputed every 0.15 s from the full frame. On machines without OpenGL a
+fifth problem hid the fixes: the wgpu renderer opened after a failed
+OpenGL start in the same process repainted at about 4 fps. Fixes: libVLC
+scales frames to the screen (`frame_cap`), one `copy_from_slice` per
+frame, `set_partial` texture updates, frost once a second during playback,
+and the wgpu fallback restarts the app in a fresh process.
 
 Other fixes from the review: launch paths as `OsString`/`PathBuf`
 (non-Unicode names), `VLC_PLUGIN_PATH` set before any thread, per-user
