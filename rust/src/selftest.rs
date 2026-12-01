@@ -164,8 +164,11 @@ const SCREEN: (u32, u32) = (1366, 768);
 
 /// `perf-1080p24.mp4` -> 24.0, `perf-2160p30.mp4` -> 30.0 (the frame rate the sample was made with)
 fn nominal_fps(name: &str) -> Option<f64> {
-    name.split(['.', '-'])
-        .find_map(|part| part.split_once('p').and_then(|(_, fps)| fps.parse().ok()))
+    name.split(['.', '-']).find_map(|part| {
+        let (lines, fps) = part.split_once('p')?;
+        lines.parse::<u32>().ok()?;
+        fps.parse().ok()
+    })
 }
 
 /// Play `path` for real (with sound through the dummy output, like a film)
