@@ -6,8 +6,7 @@ impl OnyxApp {
     pub(super) fn overlays(&mut self, ctx: &egui::Context, area: Rect) {
         let lang = self.prefs.lang;
         let bd = &self.backdrop;
-        // below the floating toolbar
-        let top = area.min.y + if self.fullscreen { 16.0 } else { 64.0 };
+        let top = area.min.y + 16.0;
         if let Some((msg, _)) = &self.toast {
             let job = bidi::job(msg, FontId::proportional(14.0), Color32::WHITE);
             egui::Area::new(egui::Id::unique("toast"))

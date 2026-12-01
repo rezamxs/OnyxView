@@ -128,7 +128,8 @@ const ICONS: &[(&str, &[u8])] = icon_files!(
     "languages",
     "settings",
     "captions",
-    "audio-lines"
+    "audio-lines",
+    "ellipsis"
 );
 
 impl Icons {
@@ -165,7 +166,7 @@ impl Icons {
 mod tests {
     use super::*;
 
-    /// A missing or unparsable icon would leave a blank toolbar button.
+    /// A missing or unparsable icon would leave a blank bar button.
     #[test]
     fn every_icon_renders() {
         let ctx = egui::Context::default();

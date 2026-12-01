@@ -158,6 +158,8 @@ pub const RUST_STRINGS: &[(&str, &str, &str)] = &[
         "این سیستم فریم جا می‌اندازد: تا پایان این اجرا حالت سبک روشن شد",
     ),
     ("close", "Close", "بستن"),
+    ("more", "More", "بیشتر"),
+    ("speed", "Speed", "سرعت"),
 ];
 
 /// The string for `key`; the key itself if it is unknown (never panics).

@@ -169,6 +169,29 @@ jobs:
           if ($f.uploaded_fps -lt 0.8 * 24) { throw "the UI did not keep up with the film: $line" }
           if ($r.video_frame[0] -gt $f.frame_cap[0] -or $r.video_frame[1] -gt $f.frame_cap[1]) { throw "frames bigger than the screen: $line" }
 
+      - name: GUI smoke test in Persian on a photo (layout screenshot)
+        env:
+          ONYXVIEW_SMOKE_SECONDS: "4"
+          ONYXVIEW_SMOKE_LANG: fa
+        run: |
+          $report = Join-Path $PWD "photo-fa-report.json"
+          $env:ONYXVIEW_SMOKE = $report
+          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\sample.png')`"" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the GUI did not close within 120 s" }
+          if (-not (Test-Path $report)) { throw "no report (exit code $($p.ExitCode))" }
+          $r = Get-Content $report -Raw | ConvertFrom-Json
+          if ($r.view -ne "image") { throw "the photo was not shown (view=$($r.view))" }
+
+      - name: Upload GUI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OnyxView-ci-screenshots
+          path: "*-report.png"
+          retention-days: 14
+          if-no-files-found: warn
+
       - name: Zip and measure
         run: |
           $files = Get-ChildItem dist\OnyxView -Recurse -File

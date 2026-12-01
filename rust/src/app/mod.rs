@@ -1,5 +1,5 @@
 //! The window: one mixed playlist (photos, GIFs, video, audio) with a sidebar,
-//! a toolbar and a floating control bar, ported from `onyxview/app.py`.
+//! and one floating glass bar, ported from `onyxview/app.py`.
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -30,7 +30,6 @@ mod media_view;
 mod overlays;
 mod playback;
 mod sidebar;
-mod toolbar;
 mod workers;
 
 use workers::{Icons, Loader, Thumbs};
@@ -51,7 +50,6 @@ pub struct Prefs {
     pub muted: bool,
     pub looping: bool,
     pub auto_hide: bool,
-    pub show_bar: bool,
     pub video_fill: bool,
     pub aspect_remember: bool,
     pub aspect: Aspect,
@@ -70,7 +68,6 @@ impl Default for Prefs {
             muted: false,
             looping: false,
             auto_hide: true,
-            show_bar: true,
             video_fill: true,
             aspect_remember: false,
             aspect: Aspect::default(),
@@ -189,6 +186,8 @@ pub struct OnyxApp {
     max_tex: u32,
     perf: Perf,
     smoke: Option<SmokeTest>,
+    /// smoke run: the screenshot is saved (set from the renderer) / asked for at
+    smoke_shot: Option<(Arc<std::sync::atomic::AtomicBool>, f64)>,
     ctx: egui::Context,
 }
 
@@ -267,8 +266,13 @@ impl OnyxApp {
             max_tex: 8192,
             perf: Perf::default(),
             smoke,
+            smoke_shot: None,
             ctx: ctx.clone(),
         };
+        // CI screenshots of the Persian layout
+        if app.smoke.is_some() && std::env::var("ONYXVIEW_SMOKE_LANG").is_ok_and(|l| l == "fa") {
+            app.prefs.lang = Lang::Fa;
+        }
         if !app.prefs.aspect_remember {
             app.prefs.aspect = Aspect::default();
         }
@@ -307,6 +311,39 @@ impl OnyxApp {
         if now < s.after_s {
             ctx.request_repaint_after(Duration::from_millis(200));
             return;
+        }
+        // a screenshot of the window with the bar shown (CI artifact), then the report
+        use std::sync::atomic::Ordering;
+        match &self.smoke_shot {
+            None => {
+                self.last_activity = now; // show the bar if it had hidden itself
+                let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let (flag, path, wake) =
+                    (done.clone(), s.report.with_extension("png"), ctx.clone());
+                ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::ScreenshotCallback::new(
+                    move |img| {
+                        let rgba = img.as_raw().to_vec();
+                        let shot = image::RgbaImage::from_raw(
+                            img.width() as u32,
+                            img.height() as u32,
+                            rgba,
+                        );
+                        if let Some(Err(e)) = shot.map(|i| i.save(&path)) {
+                            log::warn!("smoke screenshot: {e}");
+                        }
+                        flag.store(true, Ordering::SeqCst);
+                        wake.request_repaint();
+                    },
+                )));
+                self.smoke_shot = Some((done, now));
+                ctx.request_repaint();
+                return;
+            }
+            Some((done, at)) if !done.load(Ordering::SeqCst) && now - at < 3.0 => {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return;
+            }
+            _ => {}
         }
         let view = match &self.view {
             View::Welcome => "welcome",
@@ -463,7 +500,6 @@ impl eframe::App for OnyxApp {
             ));
         }
 
-        let show_toolbar = !self.fullscreen && !self.controls_hidden;
         if self.prefs.show_sidebar && !self.fullscreen {
             // the sidebar stays on the right in both languages (as in Python)
             egui::Panel::right("sidebar")
@@ -484,15 +520,9 @@ impl eframe::App for OnyxApp {
                 let area = ui.max_rect();
                 self.media_area(ui, &ctx, now);
                 let hover = ctx.input(|i| i.pointer.hover_pos().unwrap_or(Pos2::ZERO));
-                if show_toolbar && self.toolbar(&ctx, area).contains(hover) {
-                    self.last_activity = now; // never hide the toolbar under the cursor
-                }
-                let show_bar = self.prefs.show_bar && !self.controls_hidden && self.index.is_some();
-                if show_bar {
-                    let bar = self.control_bar(ui, &ctx, now);
-                    if bar.contains(ctx.input(|i| i.pointer.hover_pos().unwrap_or(Pos2::ZERO))) {
-                        self.last_activity = now; // never hide the bar under the cursor
-                    }
+                // the one bar: also on the welcome page (Open / Folder)
+                if !self.controls_hidden && self.control_bar(ui, &ctx, now).contains(hover) {
+                    self.last_activity = now; // never hide the bar under the cursor
                 }
                 self.overlays(&ctx, area);
             });

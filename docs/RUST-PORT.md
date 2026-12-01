@@ -98,10 +98,15 @@ frost blur), `app/playback.rs` (track cycling).
 
 ## Features beyond the Python app
 
-- **Look ("liquid glass")**: a floating translucent toolbar over the picture
-  (icon + label; icons only when the window is narrower than ~980 px;
-  Persian runs right to left), a glass sidebar card, pill buttons with thin
-  light rims and soft shadows, and a glass control bar, toast and info chip.
+- **Look ("liquid glass")**: ONE floating glass bar at the bottom of the
+  picture: a seek row (video/audio), then file actions (Open, Folder, Files)
+  as icon buttons with tooltips, playback, view controls and a **⋯** menu
+  (auto-hide, settings, language, and whatever does not fit). Nothing
+  scrolls: on a narrow window the least important controls move into ⋯
+  (volume slider and Folder first; play and fullscreen stay). Persian
+  mirrors the row (file actions on the right; the playback buttons and the
+  seek bar stay left to right, as in media players). Also a glass sidebar
+  card, toast and info chip, with thin light rims and soft shadows.
   Over a video or photo each panel shows a blurred, downscaled copy of the
   picture behind it, refreshed at most every 0.15 s (not in light mode).
   The app always uses its dark theme, also when Windows is set to light
@@ -153,7 +158,7 @@ frost blur), `app/playback.rs` (track cycling).
   `QSettings`.
 - **Persian text** inside one line is reordered by `bidi.rs`; long RTL text
   is not wrapped (UI strings are short).
-- New settings (Settings button in the toolbar): hardware decoding and
+- New settings (⋯ -> Settings in the bar): hardware decoding and
   light mode; resume positions are kept in eframe storage (`resume` key).
 - New diagnostic variables: `ONYXVIEW_VLC_ARGS` (extra libVLC options, CI
   uses `--aout=adummy`), `ONYXVIEW_RENDERER=wgpu` (skip OpenGL),
@@ -218,13 +223,12 @@ to the release.
 9. Check the size: compare the unzipped folder and zip with the numbers the
    CI job summary prints.
 10. Set Windows to **light** app mode (Settings -> Personalization ->
-    Colors): toolbar and control-bar buttons still show their icons and
-    labels on dark glass.
-11. Glass: play a bright video and open a photo; the toolbar, control bar,
-    toast (e.g. press V) and info chip (I) show a soft blurred copy of the
-    picture behind them. Narrow the window below ~980 px: toolbar shows
-    icons only, tooltips still name each button. Switch to Persian: the
-    toolbar runs right to left.
+    Colors): the bar's buttons still show their icons on dark glass.
+11. Glass: play a bright video and open a photo; the bar, toast (e.g.
+    press V) and info chip (I) show a soft blurred copy of the picture
+    behind them. Narrow the window: no scrollbar ever; controls move into
+    the ⋯ menu and still work from there. Switch to Persian (⋯ -> فارسی):
+    the row is mirrored.
 12. Subtitles: put `film.srt` (UTF-8) and `film.fa.srt` (Windows-1256,
     e.g. saved by Notepad as "ANSI" on a Persian system) next to
     `film.mkv`; Persian text renders correctly. V cycles tracks, G/H shift

@@ -591,7 +591,7 @@ impl OnyxApp {
             )
         };
         let side = if self.prefs.show_sidebar { 240.0 } else { 0.0 };
-        // never so small that the toolbar and the control bar stop fitting
+        // never so small that the bar has to put much into its ⋯ menu
         let target = vec2(w as f32 + side, h as f32 + 44.0)
             .max(vec2(760.0, 460.0))
             .min(monitor * 0.95);
