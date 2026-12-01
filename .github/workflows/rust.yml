@@ -79,6 +79,11 @@ jobs:
             Get-Content $skipped
             "### Skipped sample formats: $((Get-Content $skipped) -join '; ')" >> $env:GITHUB_STEP_SUMMARY
           } else { "All optional sample formats were made." }
+          # the formats the port promises must really be tested, not skipped
+          $required = "clip-4k.mp4", "clip-av1.mkv", "clip-hevc10.mkv", "clip.rmvb", "clip.wmv",
+                      "tracks.mkv", "clip-h264.ts", "clip-sub.ts", "clip-mpeg2.ts", "clip.srt"
+          $missing = $required | Where-Object { -not (Test-Path (Join-Path selftest-media $_)) }
+          if ($missing) { throw "required sample formats were not made: $($missing -join ', ')" }
 
       - name: Self-test of the built app (headless decode + playback)
         env:
