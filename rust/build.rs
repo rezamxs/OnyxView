@@ -1,7 +1,8 @@
 fn main() {
-    // The app icon lives in rust/assets (the window icon is include_bytes!'d
-    // from there too). A missing icon fails the build instead of shipping an
-    // exe without one.
+    // The app icon lives in rust/assets (made from icon.svg / icon-small.svg
+    // by tools/make_icon.py; the window icon is include_bytes!'d from there
+    // too). A missing icon fails the build instead of shipping an exe
+    // without one.
     let ico = std::path::Path::new("assets/icon.ico");
     println!("cargo:rerun-if-changed={}", ico.display());
     assert!(ico.is_file(), "{} is missing", ico.display());

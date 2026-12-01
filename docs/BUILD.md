@@ -26,7 +26,10 @@ VLC 3.0.24 (`rust/scripts/libvlc.env` pins version, URL and sha256), refuses
 a checksum mismatch, fails when a plugin a feature depends on is missing and
 regenerates the plugin cache. The exe embeds its icon
 (`rust/assets/icon.ico`, the build fails without it), the Lucide icons and
-the Vazirmatn font.
+the Vazirmatn font. The icon is drawn in `rust/assets/icon.svg` (48 px and
+up) and `icon-small.svg` (16-32 px); `python rust/tools/make_icon.py`
+(needs `resvg-py` and `pillow`) renders `icon.png` and the 7-size
+`icon.ico` from them.
 
 To test the built app on sample media like CI does:
 
