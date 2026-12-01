@@ -616,10 +616,12 @@ unsafe extern "C" fn cb_format(
         let pitch = (w * 4 + 31) & !31;
         *pitches = pitch;
         *lines = (h + 31) & !31;
+        // buffer and dims change together under the buffer lock, so
+        // cb_display never pairs new dims with the old buffer
         video.raw.lock();
         *video.buf.get() = vec![0u32; (pitch as usize / 4) * (*lines as usize) + 16];
-        video.raw.unlock();
         *video.dims.lock() = (w, h, pitch, sw, sh);
+        video.raw.unlock();
     }
     1
 }
@@ -646,31 +648,37 @@ unsafe extern "C" fn cb_unlock(
 }
 
 unsafe extern "C" fn cb_display(opaque: *mut c_void, _pic: *mut c_void) {
-    // SAFETY: opaque is the Video; buf is read under its lock
+    // SAFETY: opaque is the Video; buf and dims are read under its lock
     let video = unsafe { &*(opaque as *const Video) };
-    let (w, h, pitch, ..) = *video.dims.lock();
-    if w == 0 || h == 0 {
-        return;
-    }
-    let mut rgba = vec![0u8; w as usize * h as usize * 4];
     video.raw.lock();
+    let (w, h, pitch, ..) = *video.dims.lock();
+    let (w, h, pitch) = (w as usize, h as usize, pitch as usize);
     // SAFETY: we hold the buffer lock
     let buf = unsafe { &*video.buf.get() };
     // SAFETY: u32 -> u8 view of the same initialised memory
     let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, buf.len() * 4) };
-    for y in 0..h as usize {
-        let row = &bytes[y * pitch as usize..][..w as usize * 4];
-        let dst_row = &mut rgba[y * w as usize * 4..][..w as usize * 4];
-        dst_row.copy_from_slice(row);
-        for px in dst_row.as_chunks_mut::<4>().0 {
-            px[3] = 255; // opaque, whatever the converter left in alpha
+    // never panic here (a panic cannot unwind out of a C callback)
+    let fits = w > 0 && h > 0 && pitch >= w * 4 && bytes.len() >= pitch * (h - 1) + w * 4;
+    let mut rgba = Vec::new();
+    if fits {
+        rgba = vec![0u8; w * h * 4];
+        for y in 0..h {
+            let row = &bytes[y * pitch..][..w * 4];
+            let dst_row = &mut rgba[y * w * 4..][..w * 4];
+            dst_row.copy_from_slice(row);
+            for px in dst_row.as_chunks_mut::<4>().0 {
+                px[3] = 255; // opaque, whatever the converter left in alpha
+            }
         }
     }
     // SAFETY: paired with the lock above
     unsafe { video.raw.unlock() };
+    if !fits {
+        return;
+    }
     *video.latest.lock() = Some(Frame {
-        width: w as usize,
-        height: h as usize,
+        width: w,
+        height: h,
         rgba,
     });
     (video.on_frame)();
