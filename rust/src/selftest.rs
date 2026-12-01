@@ -230,9 +230,8 @@ fn check_media(
     Ok(detail)
 }
 
-pub fn run(args: &[String], report: &Path) -> ExitCode {
-    let inputs: Vec<PathBuf> = args.iter().map(PathBuf::from).collect();
-    let list = playlist::build_playlist(&inputs);
+pub fn run(inputs: &[PathBuf], report: &Path) -> ExitCode {
+    let list = playlist::build_playlist(inputs);
     let mut problems: Vec<String> = Vec::new();
     let mut files = Map::new();
     let frames = Arc::new(AtomicUsize::new(0));

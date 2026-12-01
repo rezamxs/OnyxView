@@ -157,9 +157,9 @@ pub struct OnyxApp {
     loader: Loader,
     thumbs: Thumbs,
     book: ThumbBook<TextureHandle>,
-    ipc_rx: Receiver<Vec<String>>,
-    batcher: LaunchBatcher,
-    pending_open: Option<(f64, Vec<String>)>,
+    ipc_rx: Receiver<Vec<PathBuf>>,
+    batcher: LaunchBatcher<PathBuf>,
+    pending_open: Option<(f64, Vec<PathBuf>)>,
     // chrome
     icons: Icons,
     toast: Option<(String, f64)>,
@@ -183,8 +183,8 @@ pub struct OnyxApp {
 impl OnyxApp {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
-        initial: Vec<String>,
-        ipc_rx: Receiver<Vec<String>>,
+        initial: Vec<PathBuf>,
+        ipc_rx: Receiver<Vec<PathBuf>>,
         smoke: Option<SmokeTest>,
     ) -> Self {
         let ctx = cc.egui_ctx.clone();

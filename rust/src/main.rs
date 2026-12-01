@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // no console window
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, OnceLock};
@@ -8,9 +9,11 @@ use onyxview::{app, ipc, logging, selftest};
 
 fn main() -> ExitCode {
     logging::init();
-    let args: Vec<String> = std::env::args()
+    // args_os: a path from Explorer need not be valid Unicode (args() panics)
+    let args: Vec<PathBuf> = std::env::args_os()
         .skip(1)
-        .filter(|a| !a.trim().is_empty())
+        .filter(|a| !a.to_string_lossy().trim().is_empty())
+        .map(PathBuf::from)
         .collect();
 
     // CI: headless decode/playback checks of the BUILT app (never set normally)

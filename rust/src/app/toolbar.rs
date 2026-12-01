@@ -188,11 +188,7 @@ impl OnyxApp {
             .add_filter("All files", &["*"])
             .pick_files()
         {
-            let paths: Vec<String> = files
-                .iter()
-                .map(|p| p.to_string_lossy().into_owned())
-                .collect();
-            self.open_paths(&paths);
+            self.open_paths(&files);
         }
     }
 
@@ -201,7 +197,7 @@ impl OnyxApp {
             .set_title(self.t("openFolder"))
             .pick_folder()
         {
-            self.open_paths(&[dir.to_string_lossy().into_owned()]);
+            self.open_paths(&[dir]);
         }
     }
 }

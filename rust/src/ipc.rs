@@ -3,7 +3,9 @@
 //! exits. Explorer's multi-select "Open with" starts one process per file, so
 //! the running instance merges a burst of them (`logic::LaunchBatcher`).
 
+use std::ffi::OsString;
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 
 use interprocess::local_socket::{GenericNamespaced, ListenerOptions, Name, Stream, prelude::*};
@@ -19,16 +21,64 @@ fn name() -> std::io::Result<Name<'static>> {
     format!("OnyxViewSingleInstance-{safe}").to_ns_name::<GenericNamespaced>()
 }
 
+/// Paths on the wire, each ended by a NUL (never part of a path): UTF-16LE
+/// on Windows, raw bytes elsewhere, so names that are not valid Unicode and
+/// names with a newline arrive unchanged.
+pub fn encode(paths: &[PathBuf]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for p in paths {
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+            p.as_os_str()
+                .encode_wide()
+                .for_each(|u| out.extend(u.to_le_bytes()));
+            out.extend([0, 0]);
+        }
+        #[cfg(not(windows))]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            out.extend(p.as_os_str().as_bytes());
+            out.push(0);
+        }
+    }
+    out
+}
+
+/// The inverse of `encode`; blank entries are dropped.
+pub fn decode(buf: &[u8]) -> Vec<PathBuf> {
+    #[cfg(windows)]
+    let parts: Vec<OsString> = {
+        use std::os::windows::ffi::OsStringExt;
+        let wide: Vec<u16> = buf
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        wide.split(|&u| u == 0).map(OsString::from_wide).collect()
+    };
+    #[cfg(not(windows))]
+    let parts: Vec<OsString> = {
+        use std::os::unix::ffi::OsStrExt;
+        buf.split(|&b| b == 0)
+            .map(|s| std::ffi::OsStr::from_bytes(s).to_os_string())
+            .collect()
+    };
+    parts
+        .into_iter()
+        .filter(|p| !p.to_string_lossy().trim().is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
 /// True when a running instance accepted `paths` (an empty list only raises it).
-pub fn forward(paths: &[String]) -> bool {
+pub fn forward(paths: &[PathBuf]) -> bool {
     let Ok(n) = name() else { return false };
     let Ok(mut s) = Stream::connect(n) else {
         return false;
     };
-    if s.write_all(paths.join("\n").as_bytes())
-        .and_then(|_| s.flush())
-        .is_err()
-    {
+    if s.write_all(&encode(paths)).and_then(|_| s.flush()).is_err() {
         return false;
     }
     drop(s);
@@ -43,7 +93,7 @@ pub fn forward(paths: &[String]) -> bool {
 
 /// Start listening. `None` when another instance already owns the name.
 /// Each forwarded launch is sent as its list of paths; `wake` is called after.
-pub fn listen(tx: Sender<Vec<String>>, wake: impl Fn() + Send + 'static) -> Option<()> {
+pub fn listen(tx: Sender<Vec<PathBuf>>, wake: impl Fn() + Send + 'static) -> Option<()> {
     let listener = ListenerOptions::new()
         .name(name().ok()?)
         .create_sync()
@@ -60,14 +110,7 @@ pub fn listen(tx: Sender<Vec<String>>, wake: impl Fn() + Send + 'static) -> Opti
                     log::warn!("dropped a forwarded launch that was unreadable or too large");
                     continue;
                 }
-                // split('\n'), never lines(): U+2028 and friends are legal in file names
-                let text = String::from_utf8_lossy(&buf);
-                let paths = text
-                    .split('\n')
-                    .filter(|p| !p.trim().is_empty())
-                    .map(str::to_string)
-                    .collect();
-                if tx.send(paths).is_err() {
+                if tx.send(decode(&buf)).is_err() {
                     return; // the window is gone
                 }
                 wake();
@@ -75,4 +118,19 @@ pub fn listen(tx: Sender<Vec<String>>, wake: impl Fn() + Send + 'static) -> Opti
         })
         .ok()?;
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_round_trip() {
+        let paths: Vec<PathBuf> = ["C:\\فیلم\\قسمت ۲.mkv", "a\nb.mp4", "x.srt"]
+            .map(PathBuf::from)
+            .into();
+        assert_eq!(decode(&encode(&paths)), paths);
+        assert!(decode(&encode(&[])).is_empty());
+        assert!(decode(&encode(&[PathBuf::from("  ")])).is_empty());
+    }
 }

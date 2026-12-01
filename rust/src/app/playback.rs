@@ -4,15 +4,14 @@ use super::*;
 
 impl OnyxApp {
     /// Open files/folders as a NEW playlist (Open with, Ctrl+O, folder button).
-    pub(super) fn open_paths(&mut self, paths: &[String]) {
-        let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-        let skipped = playlist::count_unsupported(&paths);
-        let list = playlist::build_playlist(&paths);
+    pub(super) fn open_paths(&mut self, paths: &[PathBuf]) {
+        let skipped = playlist::count_unsupported(paths);
+        let list = playlist::build_playlist(paths);
         if list.is_empty() {
             self.toast(self.t("noMedia").to_string());
             return;
         }
-        let start = playlist::start_index(&paths, &list);
+        let start = playlist::start_index(paths, &list);
         self.playlist = list;
         self.index = None;
         self.failed.clear();
