@@ -60,9 +60,18 @@ playback on a weak laptop:
   plays, and not at all while the bar is hidden.
 - **The wgpu fallback runs in a fresh process.** When OpenGL cannot start,
   the app relaunches itself with `ONYXVIEW_RENDERER=wgpu` (same files and
-  arguments) instead of opening a second renderer in the same process:
-  that in-process fallback got its repaints late and drew about 4 fps on
-  CI, a fresh wgpu process 23-29 fps.
+  arguments) instead of opening a second renderer in the same process.
+  **Open:** on the CI runner (no GPU, wgpu on WARP) this path is
+  intermittent: some runs draw the 1080p24 film at ~24 fps, others at
+  4-5 fps, both with the in-process fallback (a09f651: 23.4 fps on the
+  push run, 4.0 on the PR run) and with the fresh process (bd44f80: 23.9
+  vs 4.9). In the slow runs libVLC delivers every frame (0 lost, clock
+  ~0.99x) but the UI runs only every ~250 ms (longest gap 254-328 ms);
+  no vsync and an 8 ms self-paced repaint did not change it. Likely
+  cause (not confirmed): Windows does not deliver `RedrawRequested` to
+  the wgpu window and eframe 0.37 falls back to its 250 ms
+  missed-redraw timeout. OpenGL (the renderer real PCs use, measured
+  with Mesa) is steady at ~24 fps.
 - **Measured in CI:** `perf-1080p24.mp4` (at 1366x768) and
   `perf-2160p30.mp4` (at 1920x1080) play for 10 / 6 s in the headless
   self-test, which fails when the media clock runs below 0.95x real time,
@@ -284,7 +293,7 @@ plugin set changes. Vazirmatn is under the SIL OFL 1.1
 |---|------|--------|
 | 1 | Toolbar buttons not blank on a dark/light Windows theme | done: dark theme pinned (unit test + smoke `dark_theme`), every icon renders light (unit test) |
 | 2 | Liquid-glass look, no per-frame allocations | done: frost redone into one reused texture (1/s while a video plays, 0.15 s otherwise); video frames go into the existing GPU texture with `set_partial` (one memcpy per frame) |
-| 11 | Video stutter / low fps | done, see root cause below; CI fails below 0.95x clock or 80 % of a 1080p24 film's frames reaching the texture, on OpenGL (Mesa) and on the wgpu fallback |
+| 11 | Video stutter / low fps | done for OpenGL (see root cause below; CI fails below 0.95x clock or 80 % of a 1080p24 film's frames reaching the texture); **open** for the wgpu fallback on CI's WARP, which is intermittently at 4-5 fps and fails that gate in some runs |
 | 12 | One glass bottom bar, UI polish | done: top toolbar removed, no scrollbar (controls move into ⋯), Persian mirrored, frameless glass buttons, tabular-digit timecode; CI uploads GUI screenshots (`OnyxView-ci-screenshots`) |
 | 3 | Subtitles: sidecars, track choice, Windows-1256 + UTF-8, RTL | done: attached once playing with a video track, retried until libVLC accepts them (CI `clip-sub.ts` green); 1256 when ANY sidecar needs it; UNC paths |
 | 4 | Audio track selection | done (menu + B) |
@@ -306,7 +315,8 @@ fifth problem hid the fixes: the wgpu renderer opened after a failed
 OpenGL start in the same process repainted at about 4 fps. Fixes: libVLC
 scales frames to the screen (`frame_cap`), one `copy_from_slice` per
 frame, `set_partial` texture updates, frost once a second during playback,
-and the wgpu fallback restarts the app in a fresh process.
+and the wgpu fallback restarts the app in a fresh process. The wgpu
+fallback on CI's WARP is still intermittently at 4-5 fps (see above).
 
 Other fixes from the review: launch paths as `OsString`/`PathBuf`
 (non-Unicode names), `VLC_PLUGIN_PATH` set before any thread, per-user

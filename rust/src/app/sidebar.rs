@@ -138,7 +138,7 @@ impl OnyxApp {
         if (view_h - self.sidebar_view_h).abs() > 1.0 {
             self.sidebar_view_h = view_h;
             let top = self.sidebar_sel as f32 * (row_h + ui.spacing().item_spacing.y);
-            let shown = resp.state.offset().y;
+            let shown = resp.state.clamped_offset().y;
             if top < shown || top + row_h > shown + view_h {
                 self.scroll_to_current = true;
                 ui.ctx().request_repaint();
