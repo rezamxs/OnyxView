@@ -115,6 +115,12 @@ struct Perf {
     ui_frames: u64,
     /// (UI clock s, media time ms) at the first frame
     first: Option<(f64, i64)>,
+    /// time spent in our ui() and eframe's CPU time per frame (paint
+    /// included), summed; the longest gap between two UI frames
+    ui_s: f64,
+    cpu_s: f64,
+    last_ui: f64,
+    max_gap_s: f64,
 }
 
 pub struct SmokeTest {
@@ -309,6 +315,9 @@ impl OnyxApp {
     pub(super) fn smoke_check(&mut self, ctx: &egui::Context, now: f64) {
         let Some(s) = &self.smoke else { return };
         if now < s.after_s {
+            if now > s.after_s - 1.0 {
+                self.last_activity = now; // the bar fully faded in for the screenshot
+            }
             ctx.request_repaint_after(Duration::from_millis(200));
             return;
         }
@@ -363,6 +372,9 @@ impl OnyxApp {
                     "clock_rate": if wall > 0.0 { media / wall } else { 0.0 },
                     "uploaded_fps": self.perf.uploaded as f64 / wall.max(0.001),
                     "ui_fps": self.perf.ui_frames as f64 / wall.max(0.001),
+                    "ui_ms": 1000.0 * self.perf.ui_s / self.perf.ui_frames.max(1) as f64,
+                    "frame_cpu_ms": 1000.0 * self.perf.cpu_s / self.perf.ui_frames.max(1) as f64,
+                    "max_gap_ms": 1000.0 * self.perf.max_gap_s,
                     "lost_pictures": e.frame_stats().map(|s| s.1),
                     "frame_cap": self.frame_cap(ctx),
                     "timing": e.timing(),
@@ -452,13 +464,19 @@ fn install_fonts(ctx: &egui::Context) {
 
 impl eframe::App for OnyxApp {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
-        let _ = frame;
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
         self.max_tex = ctx.input(|i| i.max_texture_side) as u32;
         let before = (self.index, self.prefs.lang);
+        let started = std::time::Instant::now();
         if self.perf.first.is_some() {
-            self.perf.ui_frames += 1;
+            let p = &mut self.perf;
+            p.ui_frames += 1;
+            p.cpu_s += frame.info().cpu_usage.unwrap_or(0.0) as f64;
+            if p.last_ui > 0.0 {
+                p.max_gap_s = p.max_gap_s.max(now - p.last_ui);
+            }
+            p.last_ui = now;
         }
         self.shortcuts(&ctx, now);
         self.poll(&ctx, now);
@@ -552,6 +570,9 @@ impl eframe::App for OnyxApp {
             self.update_title(&ctx);
         }
         self.smoke_check(&ctx, now);
+        if self.perf.first.is_some() {
+            self.perf.ui_s += started.elapsed().as_secs_f64();
+        }
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
