@@ -28,7 +28,7 @@ Copy-Item $Exe (Join-Path $Out "OnyxView.exe")
 Copy-Item (Join-Path $vlc "libvlc.dll"), (Join-Path $vlc "libvlccore.dll") $Out
 
 # Whole plugin folders a local media player needs, minus encoders, network
-# streaming, chiptune/MIDI synths and display outputs (frames come through vmem).
+# streaming and chiptune/MIDI synths. Display outputs are picked singly below.
 $dirs = "audio_filter", "audio_mixer", "audio_output", "codec", "demux", "packetizer", "stream_filter", "video_chroma"
 $drop = "libx264_plugin.dll", "libx26410b_plugin.dll", "libx265_plugin.dll", "libqsv_plugin.dll", "libaom_plugin.dll",
         "libzvbi_plugin.dll", "libfluidsynth_plugin.dll", "libschroedinger_plugin.dll", "libadaptive_plugin.dll",
@@ -41,6 +41,11 @@ foreach ($d in $dirs) {
 }
 # single plugins from the other folders
 $single = "access\libfilesystem_plugin.dll", "video_output\libvmem_plugin.dll", "video_filter\libdeinterlace_plugin.dll",
+          # libVLC's own output into the app's window (the default): Direct3D 11,
+          # Direct3D 9 on older GPUs/drivers, GDI as the last resort; "drawable"
+          # hands libVLC the window set with libvlc_media_player_set_hwnd
+          "video_output\libdirect3d11_plugin.dll", "video_output\libdirect3d9_plugin.dll",
+          "video_output\libwingdi_plugin.dll", "video_output\libdrawable_plugin.dll",
           "video_filter\libtransform_plugin.dll", "video_filter\libblend_plugin.dll", "text_renderer\libfreetype_plugin.dll",
           "misc\libxml_plugin.dll",
           # hardware decoding: copy DXVA2 / D3D11VA surfaces back to RAM for vmem
@@ -59,7 +64,8 @@ $required = "codec\libsubsdec_plugin.dll", "codec\liblibass_plugin.dll", "codec\
             "demux\libts_plugin.dll", "demux\libasf_plugin.dll", "demux\libreal_plugin.dll",
             "codec\libavcodec_plugin.dll", "codec\libd3d11va_plugin.dll", "codec\libdxva2_plugin.dll",
             "d3d9\libdirect3d9_filters_plugin.dll", "d3d11\libdirect3d11_filters_plugin.dll",
-            "video_chroma\libswscale_plugin.dll", "video_filter\libblend_plugin.dll", "video_output\libvmem_plugin.dll"
+            "video_chroma\libswscale_plugin.dll", "video_filter\libblend_plugin.dll", "video_output\libvmem_plugin.dll",
+            "video_output\libdirect3d11_plugin.dll", "video_output\libdirect3d9_plugin.dll", "video_output\libdrawable_plugin.dll"
 $missing = $required | Where-Object { -not (Test-Path (Join-Path $Out "plugins\$_")) }
 if ($missing) { throw "required libVLC plugins missing: $($missing -join ', ')" }
 

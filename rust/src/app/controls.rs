@@ -165,8 +165,11 @@ impl OnyxApp {
         let inner_w = if seek { max_w - 20.0 } else { natural };
         let bd = std::mem::take(&mut self.backdrop);
         let fa = self.prefs.lang == Lang::Fa;
+        // no fade-in over a native picture: its hole would show black first
+        let fade = !self.native_video();
         let r = egui::Area::new(egui::Id::unique("bar"))
             .order(egui::Order::Foreground)
+            .fade_in(fade)
             .fixed_pos(pos2(area.center().x, area.max.y - 14.0))
             .pivot(Align2::CENTER_BOTTOM)
             .show(ctx, |ui| {

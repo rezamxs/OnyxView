@@ -73,7 +73,48 @@ pub fn picture_rect(d: (f32, f32, f32, f32), uv: (f32, f32, f32, f32)) -> (f32, 
 }
 
 #[cfg(windows)]
-pub use win::{HeadlessWindow, VideoHost, capture_screen};
+pub use win::{HeadlessWindow, VideoHost, capture_screen, window_rect};
+
+/// Not on Windows (local `cargo check` only): no native video window, the
+/// app falls back to drawing frames itself.
+#[cfg(not(windows))]
+mod stub {
+    use super::{Hole, IRect};
+    pub struct VideoHost;
+    impl VideoHost {
+        pub fn new(_parent: isize) -> Result<Self, String> {
+            Err("native video needs Windows".into())
+        }
+        pub fn hwnd(&self) -> isize {
+            0
+        }
+        pub fn place(&mut self, _frame: IRect, _picture: IRect, _holes: &[Hole]) {}
+        pub fn hide(&mut self) {}
+        pub fn shown(&self) -> bool {
+            false
+        }
+        pub fn screen_rect(&self) -> Option<IRect> {
+            None
+        }
+    }
+    pub struct HeadlessWindow;
+    impl HeadlessWindow {
+        pub fn new(_w: i32, _h: i32) -> Result<Self, String> {
+            Err("native video needs Windows".into())
+        }
+        pub fn hwnd(&self) -> isize {
+            0
+        }
+    }
+    pub fn capture_screen(_r: IRect) -> Option<image::RgbaImage> {
+        None
+    }
+    pub fn window_rect(_hwnd: isize) -> Option<IRect> {
+        None
+    }
+}
+#[cfg(not(windows))]
+pub use stub::{HeadlessWindow, VideoHost, capture_screen, window_rect};
 
 #[cfg(windows)]
 mod win {
@@ -302,20 +343,25 @@ mod win {
 
         /// The host's rectangle on the screen (CI screen capture).
         pub fn screen_rect(&self) -> Option<IRect> {
-            let mut r = RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            };
-            // SAFETY: our own window, valid out-pointer
-            (unsafe { GetWindowRect(self.host, &mut r) } != 0).then_some(IRect {
-                x: r.left,
-                y: r.top,
-                w: r.right - r.left,
-                h: r.bottom - r.top,
-            })
+            window_rect(self.host as isize)
         }
+    }
+
+    /// A window's rectangle on the screen.
+    pub fn window_rect(hwnd: isize) -> Option<IRect> {
+        let mut r = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        // SAFETY: GetWindowRect fails cleanly on a stale handle; valid out-pointer
+        (unsafe { GetWindowRect(hwnd as HWND, &mut r) } != 0).then_some(IRect {
+            x: r.left,
+            y: r.top,
+            w: r.right - r.left,
+            h: r.bottom - r.top,
+        })
     }
 
     impl Drop for VideoHost {
@@ -477,23 +523,45 @@ mod tests {
     #[test]
     fn points_to_pixels_round_outward() {
         let r = IRect::from_points((10.2, 20.0), (110.6, 70.5), 1.25);
-        assert_eq!(r, IRect { x: 12, y: 25, w: 127, h: 64 });
-        assert!(r.intersects(&IRect { x: 138, y: 88, w: 5, h: 5 }));
-        assert!(!r.intersects(&IRect { x: 139, y: 25, w: 5, h: 5 }));
+        assert_eq!(
+            r,
+            IRect {
+                x: 12,
+                y: 25,
+                w: 127,
+                h: 64
+            }
+        );
+        assert!(r.intersects(&IRect {
+            x: 138,
+            y: 88,
+            w: 5,
+            h: 5
+        }));
+        assert!(!r.intersects(&IRect {
+            x: 139,
+            y: 25,
+            w: 5,
+            h: 5
+        }));
     }
 
     #[test]
     fn fill_extends_the_picture_beyond_the_frame() {
         // a 4:3 film filling a 1600x900 area: the area shows the middle 75 %
         let area = (0.0, 0.0, 1600.0, 900.0);
-        let (d, uv) =
-            crate::aspect::video_geometry(area, 640.0, 480.0, &Default::default(), true);
+        let (d, uv) = crate::aspect::video_geometry(area, 640.0, 480.0, &Default::default(), true);
         let p = picture_rect(d, uv);
-        assert!((p.0 - 0.0).abs() < 0.01 && (p.2 - 1600.0).abs() < 0.01, "{p:?}");
-        assert!((p.1 + 150.0).abs() < 0.01 && (p.3 - 1200.0).abs() < 0.01, "{p:?}");
+        assert!(
+            (p.0 - 0.0).abs() < 0.01 && (p.2 - 1600.0).abs() < 0.01,
+            "{p:?}"
+        );
+        assert!(
+            (p.1 + 150.0).abs() < 0.01 && (p.3 - 1200.0).abs() < 0.01,
+            "{p:?}"
+        );
         // fitted: the picture is the frame
-        let (d, uv) =
-            crate::aspect::video_geometry(area, 640.0, 480.0, &Default::default(), false);
+        let (d, uv) = crate::aspect::video_geometry(area, 640.0, 480.0, &Default::default(), false);
         assert_eq!(picture_rect(d, uv), d);
     }
 }

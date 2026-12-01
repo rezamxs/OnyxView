@@ -10,12 +10,11 @@
 //!   passes through the app and the UI's repaint rate does not matter.
 //! * **Memory** (self-test frame checks, and the "draw video in the app"
 //!   compatibility setting): frames come back through libVLC's memory
-//!   callbacks ("vmem") as RGBA,
-//!   scaled by libVLC to fit the SCREEN (`set_max_size`; 1280 px in light
-//! mode) in the same pass that converts YUV to RGBA: a 1080p film on a
-//! 1366x768 laptop costs half the pixels, a 4K one an eighth, in the
-//! conversion, the copy and the texture upload. egui scales them on the GPU
-//! to the window.
+//!   callbacks ("vmem") as RGBA, scaled by libVLC to fit the SCREEN
+//!   (`set_max_size`; 1280 px in light mode) in the same pass that converts
+//!   YUV to RGBA: a 1080p film on a 1366x768 laptop costs half the pixels,
+//!   a 4K one an eighth, in the conversion, the copy and the texture
+//!   upload. egui scales them on the GPU to the window.
 //!
 //! libVLC's mouse and key handling is off in both: with it off, libVLC 3
 //! creates its video windows disabled, so input reaches the app (the Python

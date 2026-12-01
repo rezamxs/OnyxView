@@ -5,12 +5,14 @@ use super::*;
 impl OnyxApp {
     pub(super) fn overlays(&mut self, ctx: &egui::Context, area: Rect) {
         let lang = self.prefs.lang;
+        let fade = !self.native_video();
         let bd = &self.backdrop;
         let top = area.min.y + 16.0;
         if let Some((msg, _)) = &self.toast {
             let job = bidi::job(msg, FontId::proportional(14.0), Color32::WHITE);
             egui::Area::new(egui::Id::unique("toast"))
                 .order(egui::Order::Tooltip)
+                .fade_in(fade)
                 .fixed_pos(pos2(area.center().x, top))
                 .pivot(Align2::CENTER_TOP)
                 .show(ctx, |ui| {
@@ -47,6 +49,7 @@ impl OnyxApp {
             let text = digits(lang, &parts.join(" · "));
             egui::Area::new(egui::Id::unique("info"))
                 .order(egui::Order::Foreground)
+                .fade_in(fade)
                 .fixed_pos(pos2(area.min.x + 12.0, top))
                 .show(ctx, |ui| {
                     bd.glass_panel(ui, 14, 8, |ui| {
@@ -95,6 +98,13 @@ impl OnyxApp {
             .show(ctx, |ui| {
                 let hw = self.text(self.t("hwDecode"), 14.0, Color32::WHITE);
                 ui.checkbox(&mut self.prefs.hw_decode, hw);
+                let in_app = self.text(self.t("videoInApp"), 14.0, Color32::WHITE);
+                if ui.checkbox(&mut self.prefs.video_in_app, in_app).changed()
+                    && self.kind() == Some(Kind::Video)
+                    && self.media_active
+                {
+                    self.reopen(|_| {}); // the other output, same spot
+                }
                 ui.add_space(6.0);
                 ui.label(self.text(self.t("lightMode"), 14.0, Color32::WHITE));
                 ui.horizontal(|ui| {

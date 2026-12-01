@@ -18,6 +18,7 @@ use crate::i18n::{Lang, digits, tr};
 use crate::lightmode::{self, DropWatch, LightPref};
 use crate::logic::{self, AttemptGate, Click, ClickDetector, LaunchBatcher};
 use crate::media::{self, Decoded};
+use crate::native::{self, VideoHost};
 use crate::playlist::{self, Kind};
 use crate::resume::ResumeBook;
 use crate::subtitles;
@@ -27,6 +28,7 @@ use crate::vlc::{self, Engine, OpenOpts};
 
 mod controls;
 mod media_view;
+mod native_view;
 mod overlays;
 mod playback;
 mod sidebar;
@@ -58,6 +60,9 @@ pub struct Prefs {
     /// DXVA2 / D3D11VA through libVLC (one software retry when it fails)
     pub hw_decode: bool,
     pub light: LightPref,
+    /// compatibility: decode frames into the app and draw them with egui
+    /// instead of libVLC's own Direct3D output (the native default)
+    pub video_in_app: bool,
 }
 
 impl Default for Prefs {
@@ -75,6 +80,7 @@ impl Default for Prefs {
             show_sidebar: true,
             hw_decode: true,
             light: LightPref::Auto,
+            video_in_app: false,
         }
     }
 }
@@ -106,15 +112,15 @@ enum View {
     Error(String),
 }
 
-/// Video frames of the current file as the UI saw them (GUI smoke report).
+/// Playback of the current file as the UI saw it (GUI smoke report).
 #[derive(Default)]
 struct Perf {
-    /// frames moved into the video texture
+    /// frames moved into the video texture (in-app drawing only)
     uploaded: u64,
     /// UI frames drawn while the video played
     ui_frames: u64,
-    /// (UI clock s, media time ms) at the first frame
-    first: Option<(f64, i64)>,
+    /// (UI clock s, media time ms, pictures libVLC displayed) at the first frame
+    first: Option<(f64, i64, i64)>,
     /// time spent in our ui() and eframe's CPU time per frame (paint
     /// included), summed; the longest gap between two UI frames
     ui_s: f64,
@@ -151,6 +157,12 @@ pub struct OnyxApp {
     media_progress: bool,
     video_tex: Option<TextureHandle>,
     video_size: [usize; 2],
+    /// the main window (HWND) the native video window lives in
+    main_hwnd: Option<isize>,
+    /// libVLC's native output window (created with the first video)
+    video_host: Option<Result<VideoHost, String>>,
+    /// this frame: where the native picture goes, (frame, whole picture) in points
+    video_place: Option<(Rect, Rect)>,
     /// the picture's real shape (frames can come padded, see Engine::source_size)
     video_aspect: (u32, u32),
     speed_idx: usize,
@@ -240,6 +252,9 @@ impl OnyxApp {
             media_progress: false,
             video_tex: None,
             video_size: [0, 0],
+            main_hwnd: main_hwnd(cc),
+            video_host: None,
+            video_place: None,
             video_aspect: (0, 0),
             speed_idx: 3,
             seek_drag: None,
@@ -368,17 +383,21 @@ impl OnyxApp {
         };
         // real-time check: media time against the UI clock since the first frame
         let perf = match (&self.engine, self.perf.first) {
-            (Some(Ok(e)), Some((t0, m0))) if self.media_active => {
+            (Some(Ok(e)), Some((t0, m0, shown0))) if self.media_active => {
                 let (wall, media) = (now - t0, (e.time() - m0) as f64 / 1000.0);
+                let (shown, lost) = e.frame_stats().unwrap_or((0, 0));
                 serde_json::json!({
                     "seconds": wall,
                     "clock_rate": if wall > 0.0 { media / wall } else { 0.0 },
+                    // pictures libVLC put on the screen (both outputs)
+                    "displayed_fps": (shown - shown0) as f64 / wall.max(0.001),
+                    "displayed": shown,
                     "uploaded_fps": self.perf.uploaded as f64 / wall.max(0.001),
                     "ui_fps": self.perf.ui_frames as f64 / wall.max(0.001),
                     "ui_ms": 1000.0 * self.perf.ui_s / self.perf.ui_frames.max(1) as f64,
                     "frame_cpu_ms": 1000.0 * self.perf.cpu_s / self.perf.ui_frames.max(1) as f64,
                     "max_gap_ms": 1000.0 * self.perf.max_gap_s,
-                    "lost_pictures": e.frame_stats().map(|s| s.1),
+                    "lost_pictures": lost,
                     "frame_cap": self.frame_cap(ctx),
                     "timing": e.timing(),
                 })
@@ -394,6 +413,18 @@ impl OnyxApp {
             "failed": failed,
             "view": view,
             "video_frame": self.video_size,
+            "output": match &self.engine {
+                Some(Ok(e)) => match e.output() {
+                    vlc::Output::Native(_) => "native",
+                    vlc::Output::Memory => "memory",
+                },
+                _ => "none",
+            },
+            "native_window": self.video_host.as_ref().map(|h| match h {
+                Ok(h) => if h.shown() { "shown".to_string() } else { "hidden".to_string() },
+                Err(e) => e.clone(),
+            }),
+            "screen": self.screen_check(s.report.with_extension("screen.png")),
             "perf": perf,
             "dark_theme": theme::is_dark(ctx),
             "button_fill": format!("{:?}", theme::button_fill(ctx).to_array()),
@@ -405,6 +436,15 @@ impl OnyxApp {
         );
         self.smoke = None;
         ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+}
+
+/// The main window's HWND (None off Windows or when eframe has none).
+fn main_hwnd(cc: &eframe::CreationContext<'_>) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match cc.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
     }
 }
 
@@ -569,6 +609,7 @@ impl eframe::App for OnyxApp {
         }
         self.custom_ratio_dialog(&ctx);
         self.settings_window(&ctx);
+        self.sync_video_window(&ctx);
         if (self.index, self.prefs.lang) != before {
             self.update_title(&ctx);
         }
@@ -586,6 +627,7 @@ impl eframe::App for OnyxApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.stop_media();
-        self.engine = None; // releases libVLC before the window goes away
+        self.engine = None; // releases libVLC before its window goes away
+        self.video_host = None;
     }
 }

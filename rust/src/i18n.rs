@@ -125,6 +125,11 @@ pub const STRINGS: &[(&str, &str, &str)] = &[
 /// Strings only the Rust app has (STRINGS stays identical to the Python app).
 pub const RUST_STRINGS: &[(&str, &str, &str)] = &[
     ("settings", "Settings", "تنظیمات"),
+    (
+        "videoInApp",
+        "Draw video inside the app (compatibility)",
+        "نمایش ویدیو درون برنامه (حالت سازگاری)",
+    ),
     ("tbSettings", "Settings", "تنظیمات"),
     ("audioTrack", "Audio track", "صدای فیلم"),
     ("subtitles", "Subtitles", "زیرنویس"),

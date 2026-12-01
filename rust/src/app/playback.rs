@@ -159,7 +159,9 @@ impl OnyxApp {
             max_w = max_w.min(lightmode::LIGHT_MAX_SIDE);
             max_h = max_h.min(lightmode::LIGHT_MAX_SIDE);
         }
+        let output = self.output_for(kind);
         let r = self.engine(&ctx).and_then(|e| {
+            e.set_output(output);
             e.set_max_size(max_w, max_h);
             e.play(&path, &opts)?;
             e.set_volume(vol);
@@ -463,6 +465,16 @@ impl OnyxApp {
         if self.media_active
             && let Some(Ok(e)) = &self.engine
         {
+            // native output: libVLC shows the frames itself; the clock and
+            // its statistics are all the UI follows (smoke report)
+            if self.perf.first.is_none()
+                && matches!(e.output(), vlc::Output::Native(_))
+                && let Some((shown, _)) = e.frame_stats()
+                && shown > 0
+                && e.time() > 0
+            {
+                self.perf.first = Some((now, e.time(), shown));
+            }
             if let Some(f) = e.take_frame() {
                 self.video_size = [f.width, f.height];
                 // the frost behind the bar: none in light mode or while the
@@ -495,7 +507,8 @@ impl OnyxApp {
                 }
                 self.perf.uploaded += 1;
                 if self.perf.first.is_none() {
-                    self.perf.first = Some((now, e.time()));
+                    let shown = e.frame_stats().map_or(0, |s| s.0);
+                    self.perf.first = Some((now, e.time(), shown));
                 }
             }
             e.attach_subs();

@@ -53,6 +53,12 @@ impl OnyxApp {
                     Color32::WHITE,
                 );
             }
+            View::Media { .. } if self.native_video() => {
+                // libVLC draws the picture into its own window over this
+                // area (sync_video_window); black like its letterbox bars
+                painter.rect_filled(area, 0.0, Color32::BLACK);
+                self.place_native(area);
+            }
             View::Media { .. } => {
                 if let Some(tex) = &self.video_tex
                     && self.video_size[0] > 0
