@@ -72,15 +72,26 @@ pub fn encoding_for(subs: &[PathBuf]) -> Option<&'static str> {
     subs.iter().find_map(|s| file_encoding(s))
 }
 
-/// A libVLC slave URI for a local file (`file:///C:/a%20b.srt`).
+/// A libVLC slave URI for a local file (`file:///C:/a%20b.srt`), as libVLC's
+/// own `vlc_path2uri` writes it: a UNC path `\\server\share\x.srt` is
+/// `file://server/share/x.srt` (four slashes would read back as
+/// `\server\...`, a path on the current drive).
 pub fn file_uri(path: &Path) -> String {
-    let s = path.to_string_lossy().replace('\\', "/");
-    let mut out = String::from(if s.starts_with('/') {
-        "file://"
+    let raw = path.to_string_lossy();
+    // Win32 "verbatim" prefixes (canonicalize() returns them)
+    let raw = match raw.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string(),
+    };
+    let s = raw.replace('\\', "/");
+    let (mut out, rest) = if let Some(unc) = s.strip_prefix("//") {
+        (String::from("file://"), unc)
+    } else if s.starts_with('/') {
+        (String::from("file://"), s.as_str())
     } else {
-        "file:///"
-    });
-    for b in s.bytes() {
+        (String::from("file:///"), s.as_str())
+    };
+    for b in rest.bytes() {
         if b.is_ascii_alphanumeric() || b"/:-_.~".contains(&b) {
             out.push(b as char);
         } else {
@@ -158,5 +169,17 @@ mod tests {
         );
         assert_eq!(file_uri(Path::new("/tmp/x.srt")), "file:///tmp/x.srt");
         assert_eq!(file_uri(Path::new("/t/ف.srt")), "file:///t/%D9%81.srt");
+        assert_eq!(
+            file_uri(Path::new(r"\\nas\films\a.srt")),
+            "file://nas/films/a.srt"
+        );
+        assert_eq!(
+            file_uri(Path::new(r"\\?\C:\Films\a.srt")),
+            "file:///C:/Films/a.srt"
+        );
+        assert_eq!(
+            file_uri(Path::new(r"\\?\UNC\nas\films\a.srt")),
+            "file://nas/films/a.srt"
+        );
     }
 }
