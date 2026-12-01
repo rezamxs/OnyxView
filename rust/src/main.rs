@@ -53,7 +53,7 @@ fn main() -> ExitCode {
         } else {
             "wgpu"
         };
-        let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../onyxview/icon.png"))
+        let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
             .unwrap_or_default();
         let options = eframe::NativeOptions {
             renderer,
