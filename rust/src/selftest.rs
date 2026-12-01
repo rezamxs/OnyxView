@@ -94,11 +94,43 @@ fn try_play(
             }
             State::Ended if !played && !video => return Err("ended without playing".into()),
             _ if (video && got_frame && out.frame.is_some()) || (!video && played) => {
-                // tracks are listed once the demuxer has seen them
-                std::thread::sleep(Duration::from_millis(400));
+                // Tracks are listed once the demuxer has seen them, and sidecar
+                // subtitles only once attached (state Playing + a video
+                // track) and added by libVLC's input thread: poll until the
+                // counts settle instead of guessing a delay.
                 log::info!("self-test: playing, reading tracks");
-                out.audio_tracks = engine.audio_tracks().iter().filter(|t| t.id >= 0).count();
-                out.sub_tracks = engine.sub_tracks().iter().filter(|t| t.id >= 0).count();
+                let settle = Instant::now();
+                let mut last = (usize::MAX, usize::MAX);
+                let mut stable_since = Instant::now();
+                while settle.elapsed() < Duration::from_secs(3) {
+                    engine.attach_subs();
+                    let counts = (
+                        engine.audio_tracks().iter().filter(|t| t.id >= 0).count(),
+                        engine.sub_tracks().iter().filter(|t| t.id >= 0).count(),
+                    );
+                    if counts != last {
+                        (last, stable_since) = (counts, Instant::now());
+                    }
+                    let subs_in = opts.subs.is_empty() || counts.1 > 0;
+                    if !engine.subs_pending()
+                        && subs_in
+                        && stable_since.elapsed() >= Duration::from_millis(400)
+                    {
+                        break;
+                    }
+                    if matches!(engine.state(), State::Ended | State::Error) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                (out.audio_tracks, out.sub_tracks) = last;
+                log::info!(
+                    "self-test: tracks after {} ms: {} audio, {} subtitle (pending subtitles: {})",
+                    settle.elapsed().as_millis(),
+                    last.0,
+                    last.1,
+                    engine.subs_pending()
+                );
                 let (w, h) = engine.source_size();
                 engine.stop();
                 out.detail = if video {

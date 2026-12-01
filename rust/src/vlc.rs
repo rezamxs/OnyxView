@@ -123,6 +123,7 @@ struct Fns {
     video_get_size: unsafe extern "C" fn(Inst, c_uint, *mut c_uint, *mut c_uint) -> c_int,
     media_add_option: unsafe extern "C" fn(Inst, *const c_char),
     mp_add_slave: unsafe extern "C" fn(Inst, c_int, *const c_char, bool) -> c_int,
+    video_track_count: unsafe extern "C" fn(Inst) -> c_int,
     media_get_stats: unsafe extern "C" fn(Inst, *mut Stats) -> c_int,
     track_list_release: unsafe extern "C" fn(*mut TrackDesc),
     audio_tracks: unsafe extern "C" fn(Inst) -> *mut TrackDesc,
@@ -165,8 +166,9 @@ pub struct Engine {
     mp: Inst,
     /// the current media (kept for its statistics), null when stopped
     media: Inst,
-    /// subtitle files to attach once playback runs (see attach_subs)
-    pending_subs: Mutex<Vec<PathBuf>>,
+    /// subtitle files to attach once playback runs (see attach_subs),
+    /// with whether each is the one to show
+    pending_subs: Mutex<Vec<(PathBuf, bool)>>,
     video: Arc<Video>,
     _lib: Library, // keeps the function pointers above valid; dropped last
 }
@@ -232,6 +234,7 @@ impl Engine {
             video_get_size: sym!("libvlc_video_get_size"),
             media_add_option: sym!("libvlc_media_add_option"),
             mp_add_slave: sym!("libvlc_media_player_add_slave"),
+            video_track_count: sym!("libvlc_video_get_track_count"),
             media_get_stats: sym!("libvlc_media_get_stats"),
             track_list_release: sym!("libvlc_track_description_list_release"),
             audio_tracks: sym!("libvlc_audio_get_track_description"),
@@ -358,7 +361,12 @@ impl Engine {
             // SAFETY: live media, valid C string (copied by libVLC)
             unsafe { (self.f.media_add_option)(media, opt.as_ptr()) };
         }
-        *self.pending_subs.lock() = o.subs.clone();
+        *self.pending_subs.lock() = o
+            .subs
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.clone(), i == 0))
+            .collect();
         // SAFETY: the player takes its own reference; ours is released in stop()
         unsafe { (self.f.mp_set_media)(self.mp, media) };
         self.media = media;
@@ -436,20 +444,35 @@ impl Engine {
     pub fn take_frame(&self) -> Option<Frame> {
         self.video.latest.lock().take()
     }
-    /// Attach the subtitle files of `play` once the file is playing; call it
-    /// while polling. Not as media slaves before start: libVLC 3.0.24 ends an
-    /// MPEG-TS file at once when a subtitle slave is loaded with it (CI).
+    /// Attach the subtitle files of `play` once the file is playing and its
+    /// video track exists; call it while polling until `subs_pending` is
+    /// false. Not as media slaves before start: libVLC 3.0.24 ends an MPEG-TS
+    /// file at once when a subtitle slave is loaded with it (CI). A file stays
+    /// pending until libVLC accepted it; the slave is then added
+    /// asynchronously (its track is listed a little later).
     pub fn attach_subs(&self) {
-        if self.state() != State::Playing {
+        let mut pending = self.pending_subs.lock();
+        if pending.is_empty() || self.state() != State::Playing {
             return;
         }
-        let subs = std::mem::take(&mut *self.pending_subs.lock());
-        for (i, sub) in subs.iter().enumerate() {
+        // SAFETY: live player
+        if unsafe { (self.f.video_track_count)(self.mp) } <= 0 {
+            return;
+        }
+        pending.retain(|(sub, show)| {
             let uri = CString::new(crate::subtitles::file_uri(sub)).unwrap_or_default();
             // type 0 = subtitle; the first (best) one is shown
             // SAFETY: live player, valid C string (copied by libVLC)
-            unsafe { (self.f.mp_add_slave)(self.mp, 0, uri.as_ptr(), i == 0) };
-        }
+            let rc = unsafe { (self.f.mp_add_slave)(self.mp, 0, uri.as_ptr(), *show) };
+            if rc != 0 {
+                log::debug!("subtitle {} not attached yet ({rc})", sub.display());
+            }
+            rc != 0
+        });
+    }
+    /// Subtitle files of the current media that are not attached yet.
+    pub fn subs_pending(&self) -> bool {
+        !self.pending_subs.lock().is_empty()
     }
     /// Longest side of the frames of the NEXT video (GPU limit / light mode).
     pub fn set_max_side(&self, px: u32) {
