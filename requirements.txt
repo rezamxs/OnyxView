@@ -1,5 +1,0 @@
-PySide6>=6.8
-Pillow>=11.3   # reads AVIF itself (no pillow-avif-plugin needed)
-pillow-heif>=0.13
-python-vlc>=3.0
-PyInstaller>=6.0

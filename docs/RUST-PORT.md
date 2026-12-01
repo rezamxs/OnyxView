@@ -1,8 +1,10 @@
 # OnyxView in Rust (`rust/`)
 
-The Rust port is a second implementation of the same app, built next to the
-Python one. The Python tree (`onyxview/`, `tests/`, `OnyxView.spec`) is
-unchanged; `release.yml` now builds the Rust app.
+OnyxView is now a Rust-only repository. The Rust port reimplemented the
+Python/PySide6 app; the Python tree (`onyxview/`, `tests/`, `OnyxView.spec`,
+the PyInstaller scripts and `ci.yml`) was removed in the Rust-only commit on
+`rust/port`. The Python version remains in release v1.0.1 and in the git
+history. `release.yml` builds the Rust app.
 
 ## Stack
 
@@ -48,7 +50,9 @@ the GPU's largest texture (1280 px in light mode, below); hardware decoding
 The pure logic was ported module by module and is held to the Python app's
 recorded behaviour: `rust/tools/record_cases.py` ran the Python functions and
 wrote their inputs/outputs to `rust/tests/cases/`, and `rust/tests/parity.rs`
-replays every case against the Rust code (`cargo test`).
+replays every case against the Rust code (`cargo test`). The module names
+below refer to the Python app as of v1.0.1 / the git history;
+`record_cases.py` needs such a checkout to re-record.
 
 | Python module | Rust | Recorded cases | Test |
 |---|---|---|---|
@@ -82,11 +86,13 @@ frost blur), `app/playback.rs` (track cycling).
   fallback cannot be relied on to give; the frost is drawn by the app.
 - **Subtitles**: `name.srt` / `.ass` / `.ssa` / `.vtt` next to the video load
   automatically, then `name.fa.*`; libVLC's own fuzzy autodetect is off.
-  They are attached once playback runs (`libvlc_media_player_add_slave`), not
-  as media slaves before start: CI showed libVLC 3.0.24 ending an MPEG-TS
+  They are attached once playback runs and the video track exists
+  (`libvlc_media_player_add_slave`, retried until libVLC accepts each file),
+  not as media slaves before start: CI showed libVLC 3.0.24 ending an MPEG-TS
   file at once when a subtitle slave was loaded with it.
-  Files with a BOM or valid UTF-8 use libVLC's default; anything else is read
-  as Windows-1256 (Persian subtitles made on Windows). Embedded tracks,
+  When any sidecar is neither UTF-8 nor has a BOM, libVLC is told
+  Windows-1256 (Persian subtitles made on Windows); files that are valid
+  UTF-8 still read as UTF-8 (libVLC's `subsdec-autodetect-utf8`). Embedded tracks,
   "Load subtitle file…" (the video reopens at the same spot), **G / H**
   delay -/+100 ms, **V** cycles tracks (incl. off). Menus: the captions
   button in the control bar and the right-click menu.
@@ -156,7 +162,8 @@ webm, mkv, avi, three TS files (H.264 + MP2 alone and with a sidecar
 `.srt`, MPEG-2), wmv, rmvb (RealVideo 2), HEVC 10-bit, AV1, a 1 s 4K
 clip, `tracks.mkv` (2 audio tracks + embedded SRT and ASS) and a
 Windows-1256 `clip.srt` sidecar. Formats the runner's ffmpeg cannot encode
-are written to `SKIPPED.txt`, which CI prints. The self-test checks that
+are written to `SKIPPED.txt`, which CI prints; CI fails when one of the
+formats above is missing. The self-test checks that
 video frames arrive as RGBA of the right size and are not one flat colour,
 that `tracks*` files show 2+ audio and 2+ subtitle tracks, that sidecar
 subtitles become a track, and replays `*4k*` files in light mode (≤1280 px).

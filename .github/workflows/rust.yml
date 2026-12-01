@@ -1,11 +1,11 @@
 name: Rust
 
-# The Rust port (rust/): checks, tests, a release build packaged with the
+# OnyxView (rust/): checks, tests, a release build packaged with the
 # checksum-pinned libVLC, a headless self-test of the BUILT app and a GUI
 # smoke run, then one zip as an artifact. release.yml reuses this workflow.
 on:
   push:
-    branches: [rust/port]
+    branches: [main, rust/port]
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -136,7 +136,7 @@ jobs:
           $unpacked = ($files | Measure-Object Length -Sum).Sum
           Compress-Archive -Path dist\OnyxView -DestinationPath OnyxView-rust-win64.zip -CompressionLevel Optimal -Force
           $zip = (Get-Item OnyxView-rust-win64.zip).Length
-          $line = "Rust build: unpacked {0:N1} MB ({1} bytes, {2} files), zip {3:N1} MB ({4} bytes). Python build: 120.8 MB unpacked, 48.2 MB zip" -f ($unpacked / 1MB), $unpacked, $files.Count, ($zip / 1MB), $zip
+          $line = "Rust build: unpacked {0:N1} MB ({1} bytes, {2} files), zip {3:N1} MB ({4} bytes). Python v1.0.1 build: 120.8 MB unpacked, 48.2 MB zip" -f ($unpacked / 1MB), $unpacked, $files.Count, ($zip / 1MB), $zip
           $line
           "### $line" >> $env:GITHUB_STEP_SUMMARY
           "Largest files:"
