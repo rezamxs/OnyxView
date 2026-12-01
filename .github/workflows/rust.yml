@@ -137,6 +137,34 @@ jobs:
           }
           "GUI smoke test passed on the $($r.renderer) renderer"
 
+      - name: GUI playback without vsync (diagnostics, does not fail)
+        continue-on-error: true
+        env:
+          ONYXVIEW_VLC_ARGS: --aout=adummy
+          ONYXVIEW_SMOKE_SECONDS: "10"
+          ONYXVIEW_VSYNC: "0"
+        run: |
+          $report = Join-Path $PWD "novsync-report.json"
+          $env:ONYXVIEW_SMOKE = $report
+          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\perf-1080p24.mp4')`"" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(120000)) { $p.Kill() }
+          if (Test-Path $report) { (Get-Content $report -Raw | ConvertFrom-Json).perf | ConvertTo-Json }
+
+      - name: GUI playback paced from the UI pass (diagnostics, does not fail)
+        continue-on-error: true
+        env:
+          ONYXVIEW_VLC_ARGS: --aout=adummy
+          ONYXVIEW_SMOKE_SECONDS: "10"
+          ONYXVIEW_PACE: "1"
+        run: |
+          $report = Join-Path $PWD "pace-report.json"
+          $env:ONYXVIEW_SMOKE = $report
+          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\perf-1080p24.mp4')`"" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(120000)) { $p.Kill() }
+          if (Test-Path $report) { (Get-Content $report -Raw | ConvertFrom-Json).perf | ConvertTo-Json }
+
       - name: GUI real-time playback (1080p24 film with sound, whole UI path)
         env:
           ONYXVIEW_VLC_ARGS: --aout=adummy
