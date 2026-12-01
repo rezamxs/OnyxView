@@ -189,17 +189,24 @@ fn lib_path() -> std::path::PathBuf {
     }
 }
 
+/// Point libVLC at the bundled `plugins\` folder. Call it first thing in
+/// `main`, before any other thread exists: changing the environment while
+/// another thread may read it is undefined behaviour.
+pub fn set_plugin_path() {
+    if cfg!(windows)
+        && let Some(dir) = lib_path().parent()
+    {
+        // SAFETY: main calls this before it starts any thread
+        unsafe { std::env::set_var("VLC_PLUGIN_PATH", dir.join("plugins")) };
+    }
+}
+
 impl Engine {
-    /// Load libVLC and create one reusable media player. `on_frame` is called
-    /// from a libVLC thread whenever a new frame is ready (request a repaint).
+    /// Load libVLC (after `set_plugin_path`) and create one reusable media
+    /// player. `on_frame` is called from a libVLC thread whenever a new frame
+    /// is ready (request a repaint).
     pub fn new(on_frame: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
         let path = lib_path();
-        if cfg!(windows)
-            && let Some(dir) = path.parent()
-        {
-            // SAFETY: set once at start-up before libVLC (or any other thread) reads it
-            unsafe { std::env::set_var("VLC_PLUGIN_PATH", dir.join("plugins")) };
-        }
         // SAFETY: loading libVLC runs its DLL initialisers, nothing else
         let lib = unsafe { Library::new(&path) }
             .map_err(|e| format!("libVLC not found ({}): {e}", path.display()))?;

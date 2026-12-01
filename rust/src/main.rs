@@ -5,9 +5,10 @@ use std::process::ExitCode;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, OnceLock};
 
-use onyxview::{app, ipc, logging, selftest};
+use onyxview::{app, ipc, logging, selftest, vlc};
 
 fn main() -> ExitCode {
+    vlc::set_plugin_path(); // before any thread exists
     logging::init();
     // args_os: a path from Explorer need not be valid Unicode (args() panics)
     let args: Vec<PathBuf> = std::env::args_os()
