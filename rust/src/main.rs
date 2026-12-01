@@ -59,7 +59,7 @@ fn main() -> ExitCode {
         };
         let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
             .unwrap_or_default();
-        let mut options = eframe::NativeOptions {
+        let options = eframe::NativeOptions {
             renderer,
             viewport: eframe::egui::ViewportBuilder::default()
                 .with_title("OnyxView")
@@ -69,11 +69,6 @@ fn main() -> ExitCode {
                 .with_icon(Arc::new(icon)),
             ..Default::default()
         };
-        // diagnostics: ONYXVIEW_VSYNC=0 presents without waiting for vblank
-        if std::env::var("ONYXVIEW_VSYNC").is_ok_and(|v| v == "0") {
-            options.glow_options.vsync = false;
-            options.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
-        }
         let (args, slot, smoke) = (args.clone(), ctx_slot.clone(), smoke.clone());
         let rx = rx.clone();
         let result = eframe::run_native(

@@ -137,65 +137,56 @@ jobs:
           }
           "GUI smoke test passed on the $($r.renderer) renderer"
 
-      - name: GUI playback without vsync (diagnostics, does not fail)
-        continue-on-error: true
-        env:
-          ONYXVIEW_VLC_ARGS: --aout=adummy
-          ONYXVIEW_SMOKE_SECONDS: "10"
-          ONYXVIEW_VSYNC: "0"
+      - name: OpenGL for the GUI playback check (Mesa llvmpipe, CI only, not shipped)
         run: |
-          $report = Join-Path $PWD "novsync-report.json"
-          $env:ONYXVIEW_SMOKE = $report
-          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\perf-1080p24.mp4')`"" -PassThru
-          $null = $p.Handle
-          if (-not $p.WaitForExit(120000)) { $p.Kill() }
-          if (Test-Path $report) { (Get-Content $report -Raw | ConvertFrom-Json).perf | ConvertTo-Json }
-
-      - name: GUI playback paced from the UI pass (diagnostics, does not fail)
-        continue-on-error: true
-        env:
-          ONYXVIEW_VLC_ARGS: --aout=adummy
-          ONYXVIEW_SMOKE_SECONDS: "10"
-          ONYXVIEW_PACE: "1"
-        run: |
-          $report = Join-Path $PWD "pace-report.json"
-          $env:ONYXVIEW_SMOKE = $report
-          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\perf-1080p24.mp4')`"" -PassThru
-          $null = $p.Handle
-          if (-not $p.WaitForExit(120000)) { $p.Kill() }
-          if (Test-Path $report) { (Get-Content $report -Raw | ConvertFrom-Json).perf | ConvertTo-Json }
+          # The runner has no GPU and no OpenGL driver, so the app falls back
+          # to wgpu on WARP there. Real PCs run the OpenGL (glow) renderer:
+          # give a COPY of the app Mesa's software OpenGL to measure that path.
+          $ver = "26.3.1"
+          Invoke-WebRequest "https://github.com/pal1000/mesa-dist-win/releases/download/$ver/mesa3d-$ver-release-msvc.7z" -OutFile mesa.7z
+          7z x mesa.7z -omesa x64\* -y | Out-Null
+          New-Item -ItemType Directory dist-gl | Out-Null
+          Copy-Item dist\OnyxView dist-gl -Recurse
+          Copy-Item mesa\x64\*.dll dist-gl\OnyxView\
+          Get-ChildItem mesa\x64\*.dll | ForEach-Object { $_.Name }
 
       - name: GUI real-time playback (1080p24 film with sound, whole UI path)
         env:
           ONYXVIEW_VLC_ARGS: --aout=adummy
           ONYXVIEW_SMOKE_SECONDS: "10"
+          GALLIUM_DRIVER: llvmpipe
         run: |
           # The headless self-test already checked libVLC's side (perf-*);
           # this one includes the UI: every frame moved into the GPU texture
-          # and drawn. CI has no GPU (software rendering), so the bar is set
-          # for that; a real PC has far more headroom.
-          $report = Join-Path $PWD "perf-report.json"
-          $env:ONYXVIEW_SMOKE = $report
-          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\perf-1080p24.mp4')`"" -PassThru
-          $null = $p.Handle
-          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the GUI did not close within 120 s" }
-          $log = Join-Path $env:LOCALAPPDATA "OnyxView\onyxview.log"
-          if (-not (Test-Path $report)) {
-            if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
-            throw "no report (exit code $($p.ExitCode))"
+          # and drawn, on OpenGL (as on real PCs) and on wgpu/WARP.
+          function Run-Perf($exe, $name, $extra) {
+            $report = Join-Path $PWD "$name-report.json"
+            $env:ONYXVIEW_SMOKE = $report
+            foreach ($k in $extra.Keys) { Set-Item "env:$k" $extra[$k] }
+            $p = Start-Process $exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\perf-1080p24.mp4')`"" -PassThru
+            $null = $p.Handle
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the GUI did not close within 120 s" }
+            foreach ($k in $extra.Keys) { Remove-Item "env:$k" }
+            if (-not (Test-Path $report)) { throw "no $name report (exit code $($p.ExitCode))" }
+            $raw = Get-Content $report -Raw
+            Write-Host $raw
+            $r = $raw | ConvertFrom-Json
+            $f = $r.perf
+            if ($r.view -ne "video" -or -not $f) { throw "the 1080p film was not playing at the end (view=$($r.view))" }
+            $line = "GUI 1080p24 on $($r.renderer): clock {0:N3}x, {1:N1} fps into the texture, UI {2:N1} fps, longest gap {3:N0} ms, {4} lost, frame {5}, UI {6:N2} ms + paint {7:N2} ms per frame" -f `
+              $f.clock_rate, $f.uploaded_fps, $f.ui_fps, $f.max_gap_ms, $f.lost_pictures, ($r.video_frame -join "x"), $f.ui_ms, $f.frame_cpu_ms
+            Write-Host $line
+            "### $line" >> $env:GITHUB_STEP_SUMMARY
+            return @($r, $f, $line)
           }
-          $raw = Get-Content $report -Raw
-          $raw
-          $r = $raw | ConvertFrom-Json
-          $f = $r.perf
-          if ($r.view -ne "video" -or -not $f) { throw "the 1080p film was not playing at the end (view=$($r.view))" }
-          $line = "GUI 1080p24 on $($r.renderer): clock {0:N3}x, {1:N1} fps into the texture, UI {2:N1} fps, {3} lost, frame {4}, convert {5:N1} ms avg / {6:N1} max, copy {7:N2} ms" -f `
-            $f.clock_rate, $f.uploaded_fps, $f.ui_fps, $f.lost_pictures, ($r.video_frame -join "x"), $f.timing.convert_avg_ms, $f.timing.convert_max_ms, $f.timing.copy_avg_ms
-          $line
-          "### $line" >> $env:GITHUB_STEP_SUMMARY
+          $r, $f, $line = Run-Perf "dist-gl\OnyxView\OnyxView.exe" "perf-gl" @{}
+          if ($r.renderer -ne "glow") { throw "Mesa's OpenGL did not load: $line" }
           if ($f.clock_rate -lt 0.95) { throw "playback slower than real time: $line" }
           if ($f.uploaded_fps -lt 0.8 * 24) { throw "the UI did not keep up with the film: $line" }
           if ($r.video_frame[0] -gt $f.frame_cap[0] -or $r.video_frame[1] -gt $f.frame_cap[1]) { throw "frames bigger than the screen: $line" }
+          # wgpu on WARP: reported only (see docs/RUST-PORT.md: the runner's
+          # session paints a wgpu window about 4 times a second)
+          $null = Run-Perf "dist\OnyxView\OnyxView.exe" "perf" @{ ONYXVIEW_RENDERER = "wgpu" }
 
       - name: GUI smoke test in Persian on a photo (layout screenshot)
         env:

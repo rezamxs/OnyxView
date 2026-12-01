@@ -537,10 +537,6 @@ impl OnyxApp {
                     self.toast(self.t("lightOn").to_string());
                 }
                 vlc::State::Ended => self.media_ended(),
-                // diagnostics (CI): pace the UI from inside the pass
-                vlc::State::Playing if std::env::var_os("ONYXVIEW_PACE").is_some() => {
-                    ctx.request_repaint_after(Duration::from_millis(8))
-                }
                 _ => ctx.request_repaint_after(Duration::from_millis(250)),
             }
         }
