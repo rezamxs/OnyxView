@@ -107,6 +107,16 @@ frost blur), `app/playback.rs` (track cycling).
   mirrors the row (file actions on the right; the playback buttons and the
   seek bar stay left to right, as in media players). Also a glass sidebar
   card, toast and info chip, with thin light rims and soft shadows.
+  Details: icon buttons are frameless on the glass (a soft light fill on
+  hover/press, accent fill + accent icon when on, e.g. loop/fill; no
+  outline ring), 32 px with 18 px Lucide icons rasterised at 3x, play/pause
+  filled; corners are concentric (buttons 10 px, bar 20 px = 10 + its
+  10 px margin); the frosted picture is clipped to the panel's rounded
+  corners; seek and volume are thin 4 px rails with an accent fill and a
+  white thumb that grows under the pointer; the time is in Vazirmatn with
+  every digit in a fixed-width cell (tabular figures, no jitter; elapsed
+  bright, length dim) instead of a monospace font; menus and tooltips are
+  dark glass with one width for a menu and its submenus.
   Over a video or photo each panel shows a blurred, downscaled copy of the
   picture behind it, refreshed at most every 0.15 s (not in light mode).
   The app always uses its dark theme, also when Windows is set to light

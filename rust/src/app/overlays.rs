@@ -14,7 +14,7 @@ impl OnyxApp {
                 .fixed_pos(pos2(area.center().x, top))
                 .pivot(Align2::CENTER_TOP)
                 .show(ctx, |ui| {
-                    bd.glass_panel(ui, 14, 10, |ui| {
+                    bd.glass_panel(ui, 18, 10, |ui| {
                         ui.label(job);
                     });
                 });
@@ -49,7 +49,7 @@ impl OnyxApp {
                 .order(egui::Order::Foreground)
                 .fixed_pos(pos2(area.min.x + 12.0, top))
                 .show(ctx, |ui| {
-                    bd.glass_panel(ui, 12, 6, |ui| {
+                    bd.glass_panel(ui, 14, 8, |ui| {
                         ui.label(bidi::job(
                             &text,
                             FontId::proportional(13.0),

@@ -174,6 +174,7 @@ impl OnyxApp {
                     ui.set_width(inner_w);
                     ui.spacing_mut().item_spacing = vec2(GAP, 6.0);
                     ui.spacing_mut().button_padding = vec2((BTN - ICON) / 2.0, (BTN - ICON) / 2.0);
+                    theme::quiet_buttons(ui);
                     if seek {
                         self.seek_row(ui);
                     }
@@ -245,25 +246,23 @@ impl OnyxApp {
                     tr(lang, "unknownTime").into()
                 }
             );
-            let label = ui.painter().layout_job(bidi::job(
-                &time,
-                FontId::monospace(13.0),
-                Color32::from_gray(220),
-            ));
-            let mut v = shown;
-            ui.spacing_mut().slider_width = (ui.available_width() - label.size().x - GAP).max(60.0);
-            let s = ui.add(egui::Slider::new(&mut v, 0.0..=(len.max(1) as f32)).show_value(false));
-            s.widget_info(|| egui::WidgetInfo::slider(true, v as f64, "Seek"));
-            if s.dragged() || s.changed() {
-                self.seek_drag = Some(v);
-            }
-            if s.drag_stopped() || (s.changed() && !s.dragged()) {
-                if let Some(Ok(e)) = &self.engine {
-                    e.set_time(v as i64);
+            // the time at the right edge, the seek bar takes the rest
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                theme::timecode(ui, &time, 13.5);
+                ui.add_space(4.0);
+                let mut v = shown;
+                let w = ui.available_width().max(60.0);
+                let s = theme::slider(ui, &mut v, len.max(1) as f32, w, "Seek");
+                if s.dragged() || s.changed() {
+                    self.seek_drag = Some(v);
                 }
-                self.seek_drag = None;
-            }
-            ui.label(label);
+                if s.drag_stopped() || (s.changed() && !s.dragged()) {
+                    if let Some(Ok(e)) = &self.engine {
+                        e.set_time(v as i64);
+                    }
+                    self.seek_drag = None;
+                }
+            });
         });
     }
 
@@ -309,8 +308,13 @@ impl OnyxApp {
         tip: &'static str,
         on: Option<bool>,
     ) -> egui::Response {
+        let on_tint = if on == Some(true) {
+            theme::ACCENT_TEXT
+        } else {
+            Color32::WHITE
+        };
         let b = match self.icons.image(icon, ICON) {
-            Some(img) => egui::Button::image(img),
+            Some(img) => egui::Button::image(img.tint(on_tint)),
             None => egui::Button::new(icon.to_string()),
         };
         let r = ui.add(b.min_size(vec2(BTN, BTN)).selected(on.unwrap_or(false)));
@@ -326,11 +330,9 @@ impl OnyxApp {
         let lang = self.prefs.lang;
         match item {
             Item::Volume => {
-                let mut vol = self.prefs.volume;
-                ui.spacing_mut().slider_width = VOLUME_W;
-                let r = ui.add(egui::Slider::new(&mut vol, 0..=100).show_value(false));
-                if r.changed() {
-                    self.set_volume(vol);
+                let mut vol = self.prefs.volume as f32;
+                if theme::slider(ui, &mut vol, 100.0, VOLUME_W, tr(lang, "volume")).changed() {
+                    self.set_volume(vol.round() as i32);
                 }
             }
             Item::Speed => {
@@ -410,16 +412,14 @@ impl OnyxApp {
     fn bar_more(&mut self, ui: &mut Ui, ctx: &egui::Context, more: &[Item], now: f64) {
         let r = self.icon_button(ui, "ellipsis", "more", None);
         egui::Popup::menu(&r).show(|ui| {
+            ui.set_min_width(180.0);
             let lang = self.prefs.lang;
             for &item in more {
                 match item {
                     Item::Volume => {
-                        let mut vol = self.prefs.volume;
-                        if ui
-                            .add(egui::Slider::new(&mut vol, 0..=100).show_value(false))
-                            .changed()
-                        {
-                            self.set_volume(vol);
+                        let mut vol = self.prefs.volume as f32;
+                        if theme::slider(ui, &mut vol, 100.0, 140.0, tr(lang, "volume")).changed() {
+                            self.set_volume(vol.round() as i32);
                         }
                     }
                     Item::Speed => {
@@ -653,6 +653,7 @@ impl OnyxApp {
             (Vec::new(), -1)
         };
         let (mut pick_a, mut pick_s, mut load) = (None, None, false);
+        ui.set_min_width(180.0); // one width for the menu and its submenus
         ui.menu_button(
             self.text(self.t("audioTrack"), 14.0, Color32::WHITE),
             |ui| {

@@ -12,36 +12,47 @@
 //! theme and puts the same dark style in both slots.
 
 use eframe::egui::{
-    self, Color32, ColorImage, CornerRadius, Frame, Margin, Rect, Shadow, Stroke, TextureHandle,
-    TextureOptions, Theme, ThemePreference, pos2, vec2,
+    self, Align2, Color32, ColorImage, CornerRadius, FontId, Frame, Margin, Rect, Response, Sense,
+    Shadow, Stroke, TextureHandle, TextureOptions, Theme, ThemePreference, Ui, pos2, vec2,
 };
 
 pub const ACCENT: Color32 = Color32::from_rgb(56, 189, 248);
+/// Text and icons of a control that is on (loop, fill, a fit mode).
+pub const ACCENT_TEXT: Color32 = Color32::from_rgb(186, 230, 253);
+/// Corner radius of buttons; panels use button + margin (concentric corners).
+pub const BUTTON_RADIUS: u8 = 10;
 
 pub fn apply(ctx: &egui::Context) {
     let mut style = (*ctx.style_of(Theme::Dark)).clone();
     style.visuals = egui::Visuals::dark();
     style.visuals.panel_fill = Color32::from_rgb(14, 14, 18);
-    style.visuals.window_fill = Color32::from_rgb(24, 24, 30);
-    style.visuals.selection.bg_fill = ACCENT.gamma_multiply(0.45);
+    // menus, tooltips and dialogs: dark glass, like the bar
+    style.visuals.window_fill = Color32::from_rgba_unmultiplied(24, 24, 32, 244);
+    style.visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(56, 189, 248, 56);
+    style.visuals.selection.stroke = Stroke::new(1.0, ACCENT_TEXT);
     style.visuals.window_corner_radius = CornerRadius::same(16);
-    style.visuals.menu_corner_radius = CornerRadius::same(12);
+    style.visuals.menu_corner_radius = CornerRadius::same(14);
+    style.visuals.slider_trailing_fill = true;
+    style.visuals.handle_shape = egui::style::HandleShape::Circle;
     style.visuals.window_stroke = rim();
     style.visuals.window_shadow = shadow();
     style.visuals.popup_shadow = shadow();
     let w = &mut style.visuals.widgets;
     for (v, alpha) in [
-        (&mut w.inactive, 14),
-        (&mut w.hovered, 30),
-        (&mut w.active, 44),
-        (&mut w.open, 30),
+        (&mut w.inactive, 12),
+        (&mut w.hovered, 26),
+        (&mut w.active, 40),
+        (&mut w.open, 26),
     ] {
-        v.corner_radius = CornerRadius::same(13); // pills at button height
+        v.corner_radius = CornerRadius::same(BUTTON_RADIUS);
         v.weak_bg_fill = Color32::from_white_alpha(alpha);
         v.bg_fill = Color32::from_white_alpha(alpha);
-        v.bg_stroke = Stroke::new(1.0, Color32::from_white_alpha(alpha + 16));
+        v.bg_stroke = Stroke::new(1.0, Color32::from_white_alpha(alpha + 8));
+        v.expansion = 0.0; // hover changes the fill, not the size (no jitter)
     }
-    style.spacing.button_padding = vec2(10.0, 4.0);
+    style.spacing.button_padding = vec2(10.0, 5.0);
+    style.spacing.menu_margin = Margin::same(6);
+    style.spacing.interact_size.y = 26.0;
     ctx.set_style_of(Theme::Dark, style.clone());
     ctx.set_style_of(Theme::Light, style);
     ctx.set_theme(ThemePreference::Dark);
@@ -54,11 +65,109 @@ pub fn rim() -> Stroke {
 
 pub fn shadow() -> Shadow {
     Shadow {
-        offset: [0, 6],
-        blur: 24,
+        offset: [0, 8],
+        blur: 28,
         spread: 0,
-        color: Color32::from_black_alpha(110),
+        color: Color32::from_black_alpha(120),
     }
+}
+
+/// Icon buttons inside a glass panel: no fill or rim at rest (the panel is
+/// the frame), a soft light fill under the pointer and while pressed.
+pub fn quiet_buttons(ui: &mut Ui) {
+    let w = &mut ui.visuals_mut().widgets;
+    for (v, alpha) in [
+        (&mut w.inactive, 0),
+        (&mut w.hovered, 24),
+        (&mut w.active, 40),
+        (&mut w.open, 24),
+    ] {
+        v.weak_bg_fill = Color32::from_white_alpha(alpha);
+        v.bg_stroke = Stroke::NONE;
+    }
+}
+
+/// A thin glass slider (seek bar, volume): a 4 px rail, the part before the
+/// thumb in the accent colour, a white thumb that grows under the pointer.
+/// `changed()` while pressed or dragged, `drag_stopped()` on release.
+pub fn slider(ui: &mut Ui, value: &mut f32, max: f32, width: f32, name: &str) -> Response {
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(width, 20.0), Sense::click_and_drag());
+    if let Some(p) = resp.interact_pointer_pos() {
+        let v = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0) * max;
+        if v != *value {
+            *value = v;
+            resp.mark_changed();
+        }
+    }
+    let t = if max > 0.0 {
+        (*value / max).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let rail = Rect::from_center_size(rect.center(), vec2(rect.width(), 4.0));
+    let x = rail.left() + t * rail.width();
+    let hot = resp.hovered() || resp.dragged() || resp.is_pointer_button_down_on();
+    let p = ui.painter();
+    p.rect_filled(
+        rail,
+        2.0,
+        Color32::from_white_alpha(if hot { 56 } else { 40 }),
+    );
+    p.rect_filled(
+        Rect::from_min_max(rail.min, pos2(x, rail.max.y)),
+        2.0,
+        ACCENT,
+    );
+    let r = if hot { 7.0 } else { 5.0 };
+    let c = pos2(x, rect.center().y);
+    p.circle_filled(c + vec2(0.0, 1.0), r + 1.5, Color32::from_black_alpha(70));
+    p.circle_filled(c, r, Color32::WHITE);
+    resp.widget_info(|| egui::WidgetInfo::slider(true, *value as f64, name));
+    resp
+}
+
+/// A time like "0:41:49 / 2:52:35" in the UI font with every digit in a
+/// cell of the same width (tabular figures: the label never jitters while
+/// it counts), the elapsed part bright and the length dimmer.
+pub fn timecode(ui: &mut Ui, text: &str, size: f32) -> Response {
+    let font = FontId::proportional(size);
+    let digit_w = ui.fonts_mut(|f| {
+        ('0'..='9')
+            .chain('۰'..='۹')
+            .map(|c| f.glyph_width(&font, c))
+            .fold(0.0, f32::max)
+    });
+    let ctx = ui.ctx().clone();
+    let width_of = |c: char| {
+        if c.is_numeric() {
+            digit_w
+        } else {
+            ctx.fonts_mut(|f| f.glyph_width(&font, c))
+        }
+    };
+    let total: f32 = text.chars().map(width_of).sum();
+    let h = ui.fonts_mut(|f| f.row_height(&font));
+    let (rect, resp) = ui.allocate_exact_size(vec2(total, h), Sense::hover());
+    let split = text.find('/').unwrap_or(text.len());
+    let mut x = rect.left();
+    for (i, c) in text.char_indices() {
+        let w = width_of(c);
+        let color = if i < split {
+            Color32::from_gray(236)
+        } else {
+            Color32::from_gray(150)
+        };
+        ui.painter().text(
+            pos2(x + w / 2.0, rect.center().y),
+            Align2::CENTER_CENTER,
+            c,
+            font.clone(),
+            color,
+        );
+        x += w;
+    }
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, text));
+    resp
 }
 
 /// A floating glass panel (toolbar, control bar, toast, info chip). Draw the
@@ -74,7 +183,7 @@ pub fn glass(radius: u8, margin: i8) -> Frame {
 
 /// The sidebar card: the same glass, more opaque (nothing moves behind it).
 pub fn card() -> Frame {
-    glass(16, 8).fill(Color32::from_rgba_unmultiplied(26, 26, 34, 225))
+    glass(18, 8).fill(Color32::from_rgba_unmultiplied(26, 26, 34, 225))
 }
 
 /// Downscale RGBA to at most `max_side` px and blur it: the frosted picture
@@ -154,11 +263,12 @@ impl Backdrop {
         self.picture = None;
     }
 
-    /// The part of the frosted picture that lies under `panel`.
+    /// The part of the frosted picture that lies under `panel`, with the
+    /// panel's own rounded corners when the picture covers the whole panel
+    /// (no square image poking out of the corners, no unfrosted inner band).
     pub fn shape_behind(&self, panel: Rect, radius: u8) -> Option<egui::Shape> {
         let (tex, pic) = (self.tex.as_ref()?, self.picture?);
-        // an inset keeps the square texture inside the panel's rounded corners
-        let under = panel.shrink(radius as f32 * 0.3).intersect(pic);
+        let under = panel.intersect(pic);
         if !under.is_positive() {
             return None;
         }
@@ -168,12 +278,14 @@ impl Backdrop {
                 (p.y - pic.min.y) / pic.height(),
             )
         };
-        Some(egui::Shape::image(
-            tex.id(),
-            under,
-            Rect::from_min_max(uv(under.min), uv(under.max)),
-            Color32::from_white_alpha(235),
-        ))
+        // part of the panel hangs over the letterbox: square corners there
+        let corners = if under == panel { radius } else { 0 };
+        let tint = Color32::from_white_alpha(235);
+        Some(
+            egui::epaint::RectShape::filled(under, corners, tint)
+                .with_texture(tex.id(), Rect::from_min_max(uv(under.min), uv(under.max)))
+                .into(),
+        )
     }
 
     /// Show `content` in a glass panel with the frosted picture behind it.

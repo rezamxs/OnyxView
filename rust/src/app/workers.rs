@@ -139,15 +139,16 @@ impl Icons {
             let Ok(tree) = resvg::usvg::Tree::from_data(svg, &Default::default()) else {
                 continue;
             };
-            let Some(mut pm) = resvg::tiny_skia::Pixmap::new(48, 48) else {
+            // 3x the 24 px design: crisp at 18-20 px on 150 % / 200 % displays
+            let Some(mut pm) = resvg::tiny_skia::Pixmap::new(72, 72) else {
                 continue;
             };
             resvg::render(
                 &tree,
-                resvg::tiny_skia::Transform::from_scale(2.0, 2.0),
+                resvg::tiny_skia::Transform::from_scale(3.0, 3.0),
                 &mut pm.as_mut(),
             );
-            let img = ColorImage::from_rgba_premultiplied([48, 48], pm.data());
+            let img = ColorImage::from_rgba_premultiplied([72, 72], pm.data());
             map.insert(
                 *name,
                 ctx.load_texture(format!("icon-{name}"), img, TextureOptions::LINEAR),
