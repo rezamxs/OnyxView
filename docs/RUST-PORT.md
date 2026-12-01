@@ -224,25 +224,22 @@ when redistributing, and do not drop the written offer/source pointer if the
 plugin set changes. Vazirmatn is under the SIL OFL 1.1
 (`Vazirmatn-OFL.txt`), the Lucide icons under ISC.
 
-## Status of the 2026-11 items
-
-Branch `rust/port` (PR #3 was already merged into `main` on 2026-11-29; this
-work continues on the branch, no new PR opened). Local check: `cargo check -j 1`
-/ clippy clean; tests run on Windows CI (`rust.yml`).
+## Status (2026-12-01 review, branch `rust/port`, draft PR #4)
 
 | # | Item | Status |
 |---|------|--------|
-| 1 | Blank toolbar buttons (pin dark theme, unit test, smoke `dark_theme`/`button_fill`) | done, unit test green on CI |
-| 2 | Liquid-glass look (`theme.rs`, frosted backdrop, no Mica) | done, needs a look on real Windows |
-| 3 | Subtitles (`subtitles.rs`, sidecars, Windows-1256, tracks, G/H, V, manual load, package.ps1 plugin check) | done; CI self-test pending |
-| 4 | Audio track menu + B | done |
-| 5 | Resume (`resume.rs`) | done |
-| 6 | Media keys | done |
-| 7 | HW decode + retry, native frames, RGBA, stats, auto light mode (`lightmode.rs`) | done; hw uses DXVA2 (D3D11VA crashed on CI, see Features) |
-| 8 | `make_samples.py` formats + self-test checks | done; all formats encoded on CI (no SKIPPED.txt) |
-| 9 | `app/` split + unit tests | done |
-| 10 | Docs + licensing note | done |
+| 1 | Toolbar buttons not blank on a dark/light Windows theme | done: dark theme pinned (unit test + smoke `dark_theme`), every icon renders light (unit test) |
+| 2 | Liquid-glass look, no per-frame allocations | done: frost redone at most every 0.15 s into one reused texture; video frames move into the reused video texture (one allocation per frame, no extra copy) |
+| 3 | Subtitles: sidecars, track choice, Windows-1256 + UTF-8, RTL | done: attached once playing with a video track, retried until libVLC accepts them (CI `clip-sub.ts` green); 1256 when ANY sidecar needs it; UNC paths |
+| 4 | Audio track selection | done (menu + B) |
+| 5 | Resume across restarts | done: saved by eframe on close (`save` runs before `on_exit`) and every 30 s |
+| 6 | Media keys | done while the window has focus |
+| 7 | DXVA2 + software retry | done (app and self-test) |
+| 8 | Auto light mode | done: one switch per session, never toggles back |
+| 9 | CI formats | done; CI now FAILS when a promised sample format could not be made |
+| 10 | `app/` split + docs | done |
 
-Next step for a fresh run: check the newest Rust CI run is green; if not,
-read the job log (self-test report and the `self-test:` lines of
-`onyxview.log`).
+Other fixes from the review: launch paths as `OsString`/`PathBuf`
+(non-Unicode names), `VLC_PLUGIN_PATH` set before any thread, per-user
+pipe name from a hash of the full user name, icons in `rust/assets`, vmem
+buffer/dims under one lock, narrow-window toolbar, `.rm/.rmvb` in Open with.
