@@ -111,7 +111,7 @@ cd ..
 pwsh rust/scripts/package.ps1 -Exe rust/target/release/onyxview.exe -Out dist/OnyxView
 ```
 
-`package.ps1` downloads VideoLAN's win64 VLC 3.0.24, checks its pinned sha256, and assembles the portable `dist\OnyxView` folder with the trimmed libVLC. CI (`.github/workflows/rust.yml`) also runs format and clippy checks, starts the built exe in a headless self-test that decodes every supported image format and plays a spread of video/audio formats, runs a short GUI smoke test, and reports the build size. Releases are built by CI from a version tag. See [docs/BUILD.md](docs/BUILD.md) and [docs/RUST-PORT.md](docs/RUST-PORT.md).
+`package.ps1` downloads VideoLAN's win64 VLC 3.0.24, checks its pinned sha256, and assembles the portable `dist\OnyxView` folder with the trimmed libVLC. CI (`.github/workflows/rust.yml`) also runs format and clippy checks, starts the built exe in a headless self-test that decodes every supported image format and plays a spread of video/audio formats, runs a short GUI smoke test, and reports the build size. Releases are built by CI from a version tag. See [docs/BUILD.md](docs/BUILD.md), [docs/RUST-PORT.md](docs/RUST-PORT.md) and the [changelog](CHANGELOG.md).
 
 <details>
 <summary>Developer environment variables</summary>
