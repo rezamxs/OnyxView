@@ -1,74 +1,76 @@
 # Building OnyxView
 
-`build.bat` (one click): creates `.venv`, installs `requirements.txt`,
-runs PyInstaller with `OnyxView.spec` and leaves the app at
-`dist\OnyxView\OnyxView.exe`. `build-fast.bat` skips the pip step and the
-`--clean` so PyInstaller reuses its cache. `run.bat` runs from source with
-no build at all.
+OnyxView is a Rust app (`rust/`). The Python/PySide6 version it replaced is
+in release [v1.0.1](https://github.com/rezamxs/OnyxView/releases/tag/v1.0.1)
+and in the git history (before the Rust-only commit on `rust/port`).
 
-## Build size
+## Local build (Windows)
 
-PySide6 modules OnyxView really imports: QtCore, QtGui, QtWidgets,
-QtNetwork (local single-instance socket only), QtSvg, and QtMultimedia +
-QtMultimediaWidgets (audio files and the fallback video engine).
+Needs Rust stable with the MSVC toolchain (`rustup`), and `7z` on PATH for
+packaging.
 
-`OnyxView.spec` trims what the PyInstaller hooks collect but the app never
-uses (measured on CI, PySide6 6.12 / Python 3.11):
+```powershell
+cd rust
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked             # unit tests + the recorded parity cases
+cargo build --release --locked
+cd ..
+pwsh rust/scripts/package.ps1 -Exe rust/target/release/onyxview.exe -Out dist/OnyxView
+```
 
-| | Unpacked | Zip |
-|---|---|---|
-| Before trimming | 198.3 MB (300 files) | 79.5 MB |
-| After trimming | 120.8 MB (144 files) | 48.2 MB |
+The app is then `dist\OnyxView\OnyxView.exe`, next to `libvlc.dll`,
+`libvlccore.dll`, the trimmed `plugins\` folder, the licence files and
+`scripts\register_open_with.ps1`. `package.ps1` downloads VideoLAN's win64
+VLC 3.0.24 (`rust/scripts/libvlc.env` pins version, URL and sha256), refuses
+a checksum mismatch, fails when a plugin a feature depends on is missing and
+regenerates the plugin cache. The exe embeds its icon
+(`rust/assets/icon.ico`, the build fails without it), the Lucide icons and
+the Vazirmatn font. The icon is drawn in `rust/assets/icon.svg` (48 px and
+up) and `icon-small.svg` (16-32 px); `python rust/tools/make_icon.py`
+(needs `resvg-py` and `pillow`) renders `icon.png` and the 7-size
+`icon.ico` from them.
 
-Dropped: Qt Quick / QML / OpenGL / virtual keyboard (only pulled in by the
-virtual-keyboard input plugin), `opengl32sw.dll`, Qt translations, Qt PDF
-and the icns/tga/wbmp/pdf image plugins, the direct2d/minimal platform
-plugins, TUIO/network-information/TLS plugins, Qt's own OpenSSL DLLs,
-Python's `ssl`/`_hashlib`, and `pillow-avif-plugin` (Pillow >= 11.2 reads
-AVIF itself). Each removal was checked against the PE import tables of
-the built DLLs. Every CI run (and the release workflow) starts the built
-exe with `ONYXVIEW_SELFTEST` (see `onyxview/selftest.py`), which fails the
-build if any supported image format, the SVG icons, HEIF/AVIF or the Qt
-Multimedia backend stopped working. The CI log and job summary print the
-unpacked and zip size plus the largest files.
+To test the built app on sample media like CI does:
 
-Notes:
+```powershell
+pip install pillow pillow-heif imageio-ffmpeg
+python rust/tools/make_samples.py selftest-media
+$env:ONYXVIEW_SELFTEST = "$PWD\selftest-report.json"
+dist\OnyxView\OnyxView.exe "$PWD\selftest-media"   # exits 0 when every file passed
+```
 
-1. Ship the **one-folder** build (zip the `dist\OnyxView` folder). A
-   one-file exe unpacks everything to a temp folder on EVERY launch.
-2. UPX stays off: it trips antivirus heuristics and slows loading of the
-   big Qt DLLs.
-3. The biggest remaining files are `libx265` (needed by libheif, which
-   pillow-heif uses for HEIC) and Qt Multimedia's FFmpeg DLLs (audio
-   formats such as opus/ogg/amr that Windows Media Foundation can't play).
-   Building in a venv without pillow-heif saves ~27 MB unpacked but loses HEIC.
-4. libVLC is NOT bundled. Either require VLC on the user's PC, or ship
-   `libvlc.dll`, `libvlccore.dll` and a trimmed `plugins` folder (LGPL)
-   next to the exe. Without libVLC the app falls back to Qt Multimedia
-   (no ratio menu).
+## CI
+
+`.github/workflows/rust.yml` runs on pushes to `main` and `rust/port` and on
+pull requests (Windows runner): format check, clippy, tests, release build,
+packaging, sample media (`make_samples.py`; the run fails when one of the
+promised formats could not be made), the headless self-test of the built exe,
+a GUI smoke run (window opens, draws video frames, dark theme active), and the
+zip as artifact `OnyxView-rust-win64`. The job summary prints the unpacked
+and zip size.
 
 ## Release (one file, built by CI)
 
-> Since the Rust port, `release.yml` builds the **Rust** app (it reuses
-> `rust.yml`), see [RUST-PORT.md](RUST-PORT.md). The steps below still hold
-> for the tag; the Python build is checked by `ci.yml` only.
-
-Releases are built by `.github/workflows/release.yml`, not by hand:
-
-1. Make sure CI (`.github/workflows/ci.yml`) is green on `main` — it runs
-   the unit tests, the Qt-stub smoke run and a PyInstaller build on
-   Windows.
-2. Tag and push: `git tag v1.0.1 && git push origin v1.0.1`.
-3. The workflow builds the app and attaches **one** file,
-   `OnyxView-<version>-win64.zip`, to the GitHub Release for that tag
-   (it creates the release if it does not exist yet). The zip holds the
-   portable `OnyxView` folder plus `scripts\register_open_with.ps1`.
+1. Make sure the Rust workflow is green on `main`.
+2. Tag and push: `git tag v2.0.0 && git push origin v2.0.0`.
+3. `.github/workflows/release.yml` runs `rust.yml` for the tag and attaches
+   **one** file, `OnyxView-<version>-win64.zip`, to the GitHub Release for
+   that tag (it creates the release if it does not exist yet).
 
 Do **not** split the build into `.partNN.rar` / `.001` volumes: a GitHub
-release asset may be up to 2 GB, and the zipped app is under 100 MB
-(the CI build is ~121 MB unpacked, ~48 MB zipped).
-Never commit build output (`dist/`, `build/`, archives) to the repo —
+release asset may be up to 2 GB, and the zip is about 33 MB (72 MB
+unpacked). Never commit build output (`dist/`, `target/`, archives);
 `.gitignore` blocks it.
 
-To rebuild an existing tag after the workflow is on `main`: Actions →
-Release → Run workflow → enter the tag.
+To rebuild an existing tag: Actions → Release → Run workflow → enter the tag.
+
+## Notes
+
+1. Ship the **one-folder** build (the zipped `OnyxView` folder): libVLC
+   loads its plugins from `plugins\` next to the exe.
+2. The exe is not code-signed; SmartScreen asks once (More info → Run anyway).
+3. `rust/tools/record_cases.py` recorded the Python app's behaviour into
+   `rust/tests/cases/*.jsonl`. It imports the Python package, so it only runs
+   on a checkout from before the Rust-only commit; the recorded cases stay
+   and `cargo test` replays them.

@@ -25,7 +25,7 @@ $ExePath = [System.IO.Path]::GetFullPath($ExePath)
 $ProgId = "OnyxView.Media"
 $Extensions = @(
     ".mp4", ".mkv", ".avi", ".mov", ".webm", ".wmv", ".flv", ".m4v",
-    ".mpg", ".mpeg", ".ts", ".m2ts", ".3gp", ".ogv",
+    ".mpg", ".mpeg", ".ts", ".m2ts", ".3gp", ".ogv", ".rm", ".rmvb",
     ".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".oga", ".opus",
     ".wma", ".amr", ".aiff",
     ".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif", ".ico", ".svg",
@@ -52,7 +52,7 @@ if ($Unregister) {
 }
 
 if (-not (Test-Path $ExePath)) {
-    Write-Error "OnyxView.exe not found at: $ExePath (build it first with build.bat)"
+    Write-Error "OnyxView.exe not found at: $ExePath (build it first, see docs/BUILD.md)"
     exit 1
 }
 

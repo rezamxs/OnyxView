@@ -1,0 +1,161 @@
+//! The playlist sidebar with thumbnails.
+
+use super::*;
+
+impl OnyxApp {
+    pub(super) fn sidebar(&mut self, ui: &mut Ui) {
+        // the header reads right to left in Persian: title right, close left
+        let (row, rest) = if self.prefs.lang == Lang::Fa {
+            (
+                Layout::right_to_left(Align::Center),
+                Layout::left_to_right(Align::Center),
+            )
+        } else {
+            (
+                Layout::left_to_right(Align::Center),
+                Layout::right_to_left(Align::Center),
+            )
+        };
+        let header = vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(header, row, |ui| {
+            ui.label(self.text(self.t("playlist"), 15.0, Color32::WHITE));
+            ui.with_layout(rest, |ui| {
+                let close = self
+                    .icons
+                    .image("x", 16.0)
+                    .map(egui::Button::image)
+                    .unwrap_or_else(|| egui::Button::new("x"));
+                let r = ui.add(close).on_hover_text(self.text(
+                    self.t("hidePlaylist"),
+                    13.0,
+                    Color32::WHITE,
+                ));
+                r.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::Role::Button,
+                        true,
+                        tr(self.prefs.lang, "hidePlaylist"),
+                    )
+                });
+                if r.clicked() {
+                    self.prefs.show_sidebar = false;
+                }
+            });
+        });
+        ui.separator();
+        let row_h = 54.0;
+        let n = self.playlist.len();
+        let mut scroll = egui::ScrollArea::vertical().auto_shrink(false);
+        if self.scroll_to_current {
+            self.scroll_to_current = false;
+            let target = self.sidebar_sel as f32 * (row_h + ui.spacing().item_spacing.y);
+            let view_h = ui.available_height();
+            scroll = scroll.vertical_scroll_offset((target - view_h / 2.0).max(0.0));
+        }
+        let mut clicked = None;
+        let mut wanted = Vec::new();
+        let resp = scroll.show_rows(ui, row_h, n, |ui, range| {
+            // queue thumbnails for visible rows plus a few neighbours
+            let lo = range.start.saturating_sub(4);
+            let hi = (range.end + 4).min(n);
+            for p in &self.playlist[lo..hi] {
+                if matches!(playlist::classify(p), Kind::Image | Kind::Animated) {
+                    wanted.push(p.to_string_lossy().into_owned());
+                }
+            }
+            for i in range {
+                let path = self.playlist[i].clone();
+                let key = path.to_string_lossy().into_owned();
+                let current = self.index == Some(i);
+                let selected = self.sidebar_focus && self.sidebar_sel == i;
+                let (rect, r) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+                let fill = if current {
+                    ACCENT.gamma_multiply(0.30)
+                } else if selected || r.hovered() {
+                    Color32::from_white_alpha(14)
+                } else {
+                    Color32::TRANSPARENT
+                };
+                ui.painter().rect_filled(rect, 6.0, fill);
+                let thumb_rect = Rect::from_min_size(rect.min + vec2(4.0, 3.0), vec2(48.0, 48.0));
+                let kind = playlist::classify(&path);
+                if let Some(tex) = self.book.get(&key) {
+                    let s = tex.size_vec2();
+                    let fit =
+                        Rect::from_center_size(thumb_rect.center(), s * (48.0 / s.x.max(s.y)));
+                    ui.painter().image(
+                        tex.id(),
+                        fit,
+                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                } else {
+                    let icon = match kind {
+                        Kind::Video => "clapperboard",
+                        Kind::Audio => "music",
+                        Kind::Animated => "image-play",
+                        _ => "image",
+                    };
+                    if let Some(img) = self.icons.image(icon, 24.0) {
+                        img.paint_at(
+                            ui,
+                            Rect::from_center_size(thumb_rect.center(), vec2(24.0, 24.0)),
+                        );
+                    }
+                }
+                // file names exactly as on disk (never digit-converted)
+                let name = playlist_name(&path);
+                let galley = ui.painter().layout_job(bidi::job(
+                    &name,
+                    FontId::proportional(13.0),
+                    if current {
+                        Color32::WHITE
+                    } else {
+                        Color32::from_gray(200)
+                    },
+                ));
+                let text_rect =
+                    Rect::from_min_max(pos2(thumb_rect.max.x + 8.0, rect.min.y), rect.max);
+                ui.painter().with_clip_rect(text_rect).galley(
+                    pos2(text_rect.min.x, rect.center().y - galley.size().y / 2.0),
+                    galley,
+                    Color32::WHITE,
+                );
+                r.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::ListItem, true, name.clone())
+                });
+                if r.clicked() {
+                    clicked = Some(i);
+                }
+            }
+        });
+        // the window resized under the list (e.g. it fitted itself to a
+        // photo after the first frame): bring the current file back into
+        // view if the new height cut it off; a manual scroll stays put
+        // otherwise
+        let view_h = resp.inner_rect.height();
+        if (view_h - self.sidebar_view_h).abs() > 1.0 {
+            self.sidebar_view_h = view_h;
+            let top = self.sidebar_sel as f32 * (row_h + ui.spacing().item_spacing.y);
+            let shown = resp.state.clamped_offset().y;
+            if top < shown || top + row_h > shown + view_h {
+                self.scroll_to_current = true;
+                ui.ctx().request_repaint();
+            }
+        }
+        let fresh = self.book.to_queue(wanted.iter().map(String::as_str));
+        self.thumbs.push(fresh);
+        if resp.inner_rect.contains(
+            ui.ctx()
+                .input(|i| i.pointer.interact_pos().unwrap_or(Pos2::ZERO)),
+        ) && ui.ctx().input(|i| i.pointer.any_pressed())
+        {
+            self.sidebar_focus = true;
+        }
+        if let Some(i) = clicked {
+            self.sidebar_sel = i;
+            self.play_index(i);
+        }
+    }
+}

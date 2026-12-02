@@ -3,6 +3,8 @@
 //! from `measure.py` / `app.py` (`format_bytes`, `is_tall_or_wide`, `_fit_size`).
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::hash::Hash;
 
 /// Next index after `index` (wrapping) that has not failed; `None` when the
 /// list is empty or every file failed.
@@ -46,14 +48,15 @@ impl AttemptGate {
 }
 
 /// Merges near-simultaneous "Open with" launches (one process per selected
-/// file) into ONE playlist.
-pub struct LaunchBatcher {
+/// file) into ONE playlist. Paths are kept as given (`PathBuf` in the app, so
+/// names that are not valid Unicode survive).
+pub struct LaunchBatcher<T = String> {
     window: f64,
-    paths: Vec<String>,
+    paths: Vec<T>,
     last: Option<f64>,
 }
 
-impl LaunchBatcher {
+impl<T: Clone + Eq + Hash + AsRef<OsStr>> LaunchBatcher<T> {
     pub fn new(window_s: f64) -> Self {
         Self {
             window: window_s.max(0.1),
@@ -61,20 +64,20 @@ impl LaunchBatcher {
             last: None,
         }
     }
-    fn clean(paths: &[String]) -> Vec<String> {
+    fn clean(paths: &[T]) -> Vec<T> {
         paths
             .iter()
-            .filter(|p| !p.trim().is_empty())
+            .filter(|p| !p.as_ref().to_string_lossy().trim().is_empty())
             .cloned()
             .collect()
     }
-    pub fn start(&mut self, paths: &[String], now: f64) {
+    pub fn start(&mut self, paths: &[T], now: f64) {
         self.paths = Self::clean(paths);
         self.last = Some(now);
     }
     /// A forwarded launch: the list to open, or `None` when it carried no
     /// paths (it only asks to raise the window).
-    pub fn add(&mut self, paths: &[String], now: f64) -> Option<Vec<String>> {
+    pub fn add(&mut self, paths: &[T], now: f64) -> Option<Vec<T>> {
         let new = Self::clean(paths);
         if new.is_empty() {
             return None;
@@ -83,7 +86,7 @@ impl LaunchBatcher {
             Some(last) if now - last <= self.window => self.paths.clone(),
             _ => Vec::new(),
         };
-        let mut seen: HashSet<String> = merged.iter().cloned().collect();
+        let mut seen: HashSet<T> = merged.iter().cloned().collect();
         for p in new {
             if seen.insert(p.clone()) {
                 merged.push(p);

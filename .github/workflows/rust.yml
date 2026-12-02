@@ -1,11 +1,11 @@
 name: Rust
 
-# The Rust port (rust/): checks, tests, a release build packaged with the
+# OnyxView (rust/): checks, tests, a release build packaged with the
 # checksum-pinned libVLC, a headless self-test of the BUILT app and a GUI
 # smoke run, then one zip as an artifact. release.yml reuses this workflow.
 on:
   push:
-    branches: [rust/port]
+    branches: [main, rust/port]
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -73,6 +73,18 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install pillow pillow-heif imageio-ffmpeg
           python rust/tools/make_samples.py selftest-media
+          $skipped = "selftest-media\SKIPPED.txt"
+          if (Test-Path $skipped) {
+            "Sample formats this ffmpeg could not encode (not tested):"
+            Get-Content $skipped
+            "### Skipped sample formats: $((Get-Content $skipped) -join '; ')" >> $env:GITHUB_STEP_SUMMARY
+          } else { "All optional sample formats were made." }
+          # the formats the port promises must really be tested, not skipped
+          $required = "clip-4k.mp4", "clip-av1.mkv", "clip-hevc10.mkv", "clip.rmvb", "clip.wmv",
+                      "tracks.mkv", "clip-h264.ts", "clip-sub.ts", "clip-mpeg2.ts", "clip.srt",
+                      "perf-1080p24.mp4", "perf-2160p30.mp4"
+          $missing = $required | Where-Object { -not (Test-Path (Join-Path selftest-media $_)) }
+          if ($missing) { throw "required sample formats were not made: $($missing -join ', ')" }
 
       - name: Self-test of the built app (headless decode + playback)
         env:
@@ -84,6 +96,12 @@ jobs:
           $null = $p.Handle
           if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "the built app did not finish its self-test within 300 s" }
           if (Test-Path $report) { Get-Content $report -Raw } else { "no report written" }
+          if (Test-Path $report) {
+            # the real-time numbers in the job summary
+            (Get-Content $report -Raw | ConvertFrom-Json).files.PSObject.Properties |
+              Where-Object { $_.Name -like "perf-*" } |
+              ForEach-Object { "### Self-test $($_.Name): $($_.Value.detail)" >> $env:GITHUB_STEP_SUMMARY }
+          }
           if ($p.ExitCode -ne 0) {
             $log = Join-Path $env:LOCALAPPDATA "OnyxView\onyxview.log"
             if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
@@ -91,7 +109,7 @@ jobs:
           }
           "self-test passed"
 
-      - name: GUI smoke test (window opens, draws video frames, closes)
+      - name: GUI smoke test (window opens, plays video, closes)
         env:
           ONYXVIEW_VLC_ARGS: --aout=adummy
           ONYXVIEW_SMOKE_SECONDS: "8"
@@ -101,6 +119,8 @@ jobs:
           $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\clip.mp4')`"" -PassThru
           $null = $p.Handle
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the GUI did not close within 120 s" }
+          # without OpenGL the app restarts itself on wgpu: wait for that one too
+          Wait-Process -Name OnyxView -Timeout 120 -ErrorAction SilentlyContinue
           $log = Join-Path $env:LOCALAPPDATA "OnyxView\onyxview.log"
           if (-not (Test-Path $report)) {
             if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
@@ -108,15 +128,124 @@ jobs:
           }
           $raw = Get-Content $report -Raw
           $raw
+          if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 40 }
           $r = $raw | ConvertFrom-Json
           # Opening one file loads its folder; the 2 s clip ends and the app
           # moves on, so check that video frames were drawn, nothing failed,
           # and the app is still showing media (not an error page).
+          if (-not $r.dark_theme) { throw "GUI smoke test: the dark theme is not active (button fill $($r.button_fill)): toolbar buttons would be blank" }
           if ($r.vlc -ne "ok" -or -not $r.video_frame -or $r.view -in "error", "welcome", "loading" -or $r.failed.Count -gt 0) {
             if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
             throw "GUI smoke test failed (view=$($r.view), vlc=$($r.vlc))"
           }
+          # The clips are 2 s, so after 8 s the app has moved through several
+          # files: the native picture must still be on the screen (libVLC's
+          # window inside ours, pictures displayed, the capture lit).
+          $name = $r.playlist[$r.index]
+          if ($r.output -eq "native") {
+            $lit = if ($r.screen -and $r.screen.picture) { $r.screen.picture.lit_share } else { 0 }
+            $line = "native picture after switching to $name (index $($r.index)): window $($r.native_window), $($r.vlc_stats.displayed) pictures displayed, {0:P0} of the picture lit on screen" -f $lit
+            $line
+            "### GUI smoke: $line" >> $env:GITHUB_STEP_SUMMARY
+            if ($name -eq "clip.mp4") { throw "GUI smoke test: the playlist did not move on from clip.mp4 (no file switch tested)" }
+            if ($r.native_window -ne "shown" -or $r.vlc_stats.displayed -lt 1 -or $lit -lt 0.5) { throw "GUI smoke test: the video is not visible after a file switch: $line" }
+          }
           "GUI smoke test passed on the $($r.renderer) renderer"
+
+      - name: OpenGL for the GUI playback check (Mesa llvmpipe, CI only, not shipped)
+        run: |
+          # The runner has no GPU and no OpenGL driver, so the app falls back
+          # to wgpu on WARP there. Real PCs run the OpenGL (glow) renderer:
+          # give a COPY of the app Mesa's software OpenGL to measure that path.
+          $ver = "26.3.1"
+          Invoke-WebRequest "https://github.com/pal1000/mesa-dist-win/releases/download/$ver/mesa3d-$ver-release-msvc.7z" -OutFile mesa.7z
+          7z x mesa.7z -omesa x64\* -y | Out-Null
+          New-Item -ItemType Directory dist-gl | Out-Null
+          Copy-Item dist\OnyxView dist-gl -Recurse
+          Copy-Item mesa\x64\*.dll dist-gl\OnyxView\
+          Get-ChildItem mesa\x64\*.dll | ForEach-Object { $_.Name }
+
+      - name: GUI real-time playback (1080p24 film with sound, whole app)
+        env:
+          ONYXVIEW_VLC_ARGS: --aout=adummy
+          ONYXVIEW_SMOKE_SECONDS: "10"
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          # The app plays video through libVLC's NATIVE output (Direct3D into
+          # a child window; egui only draws the bar), so the gate is libVLC's
+          # own clock and statistics inside the running app: media clock
+          # >= 0.95x wall clock, >= 80 % of the film's pictures displayed,
+          # <= 5 % lost. Run on OpenGL (as on real PCs) and on the wgpu/WARP
+          # fallback; egui's UI fps is reported only (it no longer carries
+          # the video). The in-app drawing (compatibility setting, vmem) is
+          # measured too, report-only.
+          function Run-Perf($exe, $name, $extra) {
+            $report = Join-Path $PWD "$name-report.json"
+            $env:ONYXVIEW_SMOKE = $report
+            foreach ($k in $extra.Keys) { Set-Item "env:$k" $extra[$k] }
+            $p = Start-Process $exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\perf-1080p24.mp4')`"" -PassThru
+            $null = $p.Handle
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the GUI did not close within 120 s" }
+          # without OpenGL the app restarts itself on wgpu: wait for that one too
+          Wait-Process -Name OnyxView -Timeout 120 -ErrorAction SilentlyContinue
+            foreach ($k in $extra.Keys) { Remove-Item "env:$k" }
+            if (-not (Test-Path $report)) { throw "no $name report (exit code $($p.ExitCode))" }
+            $raw = Get-Content $report -Raw
+            Write-Host $raw
+            $r = $raw | ConvertFrom-Json
+            $f = $r.perf
+            if ($r.view -ne "video" -or -not $f) { throw "the 1080p film was not playing at the end (view=$($r.view))" }
+            $lit = if ($r.screen -and $r.screen.picture) { "{0:P0} of the picture lit on screen" -f $r.screen.picture.lit_share } else { "no screen capture" }
+            $line = "GUI 1080p24 on $($r.renderer), $($r.output) output: clock {0:N3}x, {1:N1} fps displayed by libVLC, {2} lost, {3:N1} fps into the texture, UI {4:N1} fps, longest UI gap {5:N0} ms, video {6}, UI {7:N2} ms + paint {8:N2} ms per frame, {9}" -f `
+              $f.clock_rate, $f.displayed_fps, $f.lost_pictures, $f.uploaded_fps, $f.ui_fps, $f.max_gap_ms, ($r.video_frame -join "x"), $f.ui_ms, $f.frame_cpu_ms, $lit
+            Write-Host $line
+            "### $line" >> $env:GITHUB_STEP_SUMMARY
+            return @($r, $f, $line)
+          }
+          function Check-Native($r, $f, $line) {
+            if ($r.output -ne "native" -or $r.native_window -ne "shown") { throw "the film did not play through the native output (output=$($r.output), window=$($r.native_window)): $line" }
+            if ($f.clock_rate -lt 0.95) { throw "playback slower than real time: $line" }
+            if ($f.displayed_fps -lt 0.8 * 24) { throw "libVLC displayed too few pictures: $line" }
+            if ($f.lost_pictures -gt 0.05 * [Math]::Max(1, $f.displayed)) { throw "libVLC lost pictures: $line" }
+          }
+          $r, $f, $line = Run-Perf "dist-gl\OnyxView\OnyxView.exe" "perf-gl" @{}
+          if ($r.renderer -ne "glow") { throw "Mesa's OpenGL did not load: $line" }
+          Check-Native $r $f $line
+          # the shipped app on this runner: OpenGL fails, it restarts on wgpu
+          # (WARP); egui's own fps there is reported only
+          $r, $f, $line = Run-Perf "dist\OnyxView\OnyxView.exe" "perf" @{}
+          if ($r.renderer -ne "wgpu") { throw "expected the wgpu fallback here: $line" }
+          Check-Native $r $f $line
+          # compatibility setting: frames drawn by egui (vmem), report-only
+          $r, $f, $line = Run-Perf "dist-gl\OnyxView\OnyxView.exe" "perf-gl-vmem" @{ ONYXVIEW_VIDEO_OUT = "vmem" }
+          if ($r.output -ne "memory") { throw "ONYXVIEW_VIDEO_OUT=vmem did not select the in-app drawing: $line" }
+
+      - name: GUI smoke test in Persian on a photo (layout screenshot)
+        env:
+          ONYXVIEW_SMOKE_SECONDS: "4"
+          ONYXVIEW_SMOKE_LANG: fa
+        run: |
+          $report = Join-Path $PWD "photo-fa-report.json"
+          $env:ONYXVIEW_SMOKE = $report
+          $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\sample.png')`"" -PassThru
+          $null = $p.Handle
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the GUI did not close within 120 s" }
+          # without OpenGL the app restarts itself on wgpu: wait for that one too
+          Wait-Process -Name OnyxView -Timeout 120 -ErrorAction SilentlyContinue
+          if (-not (Test-Path $report)) { throw "no report (exit code $($p.ExitCode))" }
+          $r = Get-Content $report -Raw | ConvertFrom-Json
+          if ($r.view -ne "image") { throw "the photo was not shown (view=$($r.view))" }
+
+      - name: Upload GUI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OnyxView-ci-screenshots
+          path: |
+            *-report.png
+            *-report.screen.png
+          retention-days: 14
+          if-no-files-found: warn
 
       - name: Zip and measure
         run: |
@@ -124,7 +253,7 @@ jobs:
           $unpacked = ($files | Measure-Object Length -Sum).Sum
           Compress-Archive -Path dist\OnyxView -DestinationPath OnyxView-rust-win64.zip -CompressionLevel Optimal -Force
           $zip = (Get-Item OnyxView-rust-win64.zip).Length
-          $line = "Rust build: unpacked {0:N1} MB ({1} bytes, {2} files), zip {3:N1} MB ({4} bytes). Python build: 120.8 MB unpacked, 48.2 MB zip" -f ($unpacked / 1MB), $unpacked, $files.Count, ($zip / 1MB), $zip
+          $line = "Rust build: unpacked {0:N1} MB ({1} bytes, {2} files), zip {3:N1} MB ({4} bytes). Python v1.0.1 build: 120.8 MB unpacked, 48.2 MB zip" -f ($unpacked / 1MB), $unpacked, $files.Count, ($zip / 1MB), $zip
           $line
           "### $line" >> $env:GITHUB_STEP_SUMMARY
           "Largest files:"
