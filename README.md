@@ -11,6 +11,19 @@
 
 OnyxView is a minimal media viewer for Windows with a dark, glass-style interface. Select a handful of files in Explorer (or open a whole folder), open them with OnyxView, and walk through all of them in one window. It is written in Rust (egui) and plays video and audio through libVLC 3.0.24, which ships inside the zip, so VLC does not need to be installed. The project was called UniViewer before it was renamed to OnyxView.
 
+**[Download the latest version (OnyxView-2.0.0-win64.zip)](https://github.com/rezamxs/OnyxView/releases/latest)** · Windows 10/11 x64 · portable, no installer
+
+## What's new in 2.0
+
+Version 2.0 is a complete rewrite in Rust that replaces the Python/PySide6 app.
+
+- **Smooth native video.** libVLC draws the video itself with Direct3D into the OnyxView window, the same way VLC plays, with D3D11VA/DXVA2 hardware decoding. 1080p and 4K play in real time without the app copying frames.
+- **Glass control bar** over the video that hides when the mouse is still.
+- **Subtitles** (external and embedded, including Persian files in Windows-1256) and **audio track** selection.
+- **Resume** where you left off, **media keys**, an automatic **light mode** for slow PCs.
+- **Compatibility setting** *Draw video inside the app* for PCs where the native video output misbehaves.
+- Smaller and faster to start than 1.0.1: one zip with the exe and a trimmed libVLC.
+
 The earlier Python/PySide6 version is still available as [release v1.0.1](https://github.com/rezamxs/OnyxView/releases/tag/v1.0.1) and in the git history.
 
 ## Features
@@ -23,7 +36,9 @@ The earlier Python/PySide6 version is still available as [release v1.0.1](https:
 - **Resume:** a video or audio file reopens where you left it, also after closing the app.
 - **Subtitles:** `name.srt` / `.ass` / `.ssa` / `.vtt` and `name.fa.*` next to a video load automatically; Persian subtitles in Windows-1256 ("ANSI") or UTF-8 both display correctly. Pick embedded or loaded tracks from the captions button or the right-click menu; <kbd>V</kbd> cycles them, <kbd>G</kbd> / <kbd>H</kbd> shift them by 100 ms.
 - **Audio tracks:** choose from the same menus, or <kbd>B</kbd>.
-- **Hardware decoding** (DXVA2) with an automatic retry in software, and an automatic **light mode** for slow PCs (cheaper decoding, frames capped at 1280 px) when too many frames are dropped. Both are in Settings.
+- **Native video output:** libVLC renders the video with Direct3D straight into the window, so playback is as smooth as in VLC; the glass control bar is drawn on top.
+- **Hardware decoding** (D3D11VA / DXVA2) with an automatic retry in software, and an automatic **light mode** for slow PCs (cheaper decoding, plus frames capped at 1280 px when video is drawn inside the app) when too many frames are dropped. Both are in **⋯ → Settings**.
+- **Compatibility setting:** **⋯ → Settings → Draw video inside the app (compatibility)** decodes frames into OnyxView and draws them itself, for PCs where the native output shows a black picture or flickers.
 - **Photos:** the mouse wheel zooms and dragging pans. Very tall images, like long screenshots, open fitted to width so you can scroll through them.
 - **Video aspect ratio:** right-click the video (or <kbd>A</kbd>) for Auto, stretch, crop or canvas with 16:9, 4:3, 21:9 or a custom ratio, per file or kept for the next videos.
 - **Playlist sidebar** with thumbnails built in the background, so big folders stay responsive.
@@ -31,8 +46,8 @@ The earlier Python/PySide6 version is still available as [release v1.0.1](https:
 
 ## Download and install
 
-1. Go to the [latest release](https://github.com/rezamxs/OnyxView/releases/latest) and download **`OnyxView-<version>-win64.zip`** (one file).
-2. Extract it anywhere and run `OnyxView.exe` inside the `OnyxView` folder. It is portable: there is no installer and nothing is written to Program Files.
+1. Go to the [latest release](https://github.com/rezamxs/OnyxView/releases/latest) and download **`OnyxView-2.0.0-win64.zip`** (one file, under *Assets*).
+2. Right-click the zip → **Extract All…**, extract it anywhere (for example `Documents\OnyxView`) and run `OnyxView.exe` inside the `OnyxView` folder. Keep the whole folder together: the exe needs the libVLC files next to it. It is portable: there is no installer and nothing is written to Program Files.
 3. **Windows SmartScreen:** the exe is not code-signed, so Windows may show *"Windows protected your PC"* the first time. Click **More info → Run anyway**. Only do this for a zip you downloaded from this repository's Releases page.
 4. Optional: add OnyxView to Explorer's **Open with** menu for your user account (no admin rights needed). In the extracted `OnyxView` folder run:
 
@@ -40,12 +55,16 @@ The earlier Python/PySide6 version is still available as [release v1.0.1](https:
    powershell -ExecutionPolicy Bypass -File scripts\register_open_with.ps1
    ```
 
-   Run the same command with `-Unregister` to remove it.
+   Run the same command with `-Unregister` to remove it. If you move the folder later, run it again.
+
+### If video doesn't show correctly
+
+If a video stays black, flickers, or the picture sits in the wrong place, open **⋯ → Settings** and turn on **Draw video inside the app (compatibility)**. You can also try turning **Hardware video decoding** off there. The log at `%LOCALAPPDATA%\OnyxView\onyxview.log` helps when you report a problem.
 
 ### Requirements
 
 - Windows 10 or 11, 64-bit. Nothing else: libVLC is bundled.
-- Graphics: OpenGL when it works, otherwise DirectX 12 (or Windows' software renderer).
+- Graphics: video is drawn by libVLC with Direct3D (11, or 9 on old drivers). The interface uses OpenGL when it works, otherwise DirectX 12 (or Windows' software renderer).
 
 ## Usage
 
@@ -92,7 +111,7 @@ cd ..
 pwsh rust/scripts/package.ps1 -Exe rust/target/release/onyxview.exe -Out dist/OnyxView
 ```
 
-`package.ps1` downloads VideoLAN's win64 VLC 3.0.24, checks its pinned sha256, and assembles the portable `dist\OnyxView` folder with the trimmed libVLC. CI (`.github/workflows/rust.yml`) also runs format and clippy checks, starts the built exe in a headless self-test that decodes every supported image format and plays a spread of video/audio formats, runs a short GUI smoke test, and reports the build size. Releases are built by CI from a version tag. See [docs/BUILD.md](docs/BUILD.md) and [docs/RUST-PORT.md](docs/RUST-PORT.md).
+`package.ps1` downloads VideoLAN's win64 VLC 3.0.24, checks its pinned sha256, and assembles the portable `dist\OnyxView` folder with the trimmed libVLC. CI (`.github/workflows/rust.yml`) also runs format and clippy checks, starts the built exe in a headless self-test that decodes every supported image format and plays a spread of video/audio formats, runs a short GUI smoke test, and reports the build size. Releases are built by CI from a version tag. See [docs/BUILD.md](docs/BUILD.md), [docs/RUST-PORT.md](docs/RUST-PORT.md) and the [changelog](CHANGELOG.md).
 
 <details>
 <summary>Developer environment variables</summary>
@@ -103,6 +122,7 @@ pwsh rust/scripts/package.ps1 -Exe rust/target/release/onyxview.exe -Out dist/On
 | `ONYXVIEW_RENDERER=wgpu` | Skip OpenGL and use the wgpu (DirectX 12) renderer |
 | `ONYXVIEW_VLC_ARGS` | Extra libVLC options (CI uses `--aout=adummy`) |
 | `ONYXVIEW_HW=<dxva2\|d3d11va\|any\|none>` | Override the hardware decoder (diagnostics) |
+| `ONYXVIEW_VIDEO_OUT=vmem` | Draw video inside the app, like the compatibility setting |
 | `ONYXVIEW_SELFTEST=<report.json>` | CI self-test of the built app: open a folder, check, write a report, exit |
 | `ONYXVIEW_SMOKE=<report.json>` + `ONYXVIEW_SMOKE_SECONDS` | GUI smoke run: open, wait, write a report, close |
 
@@ -112,7 +132,7 @@ pwsh rust/scripts/package.ps1 -Exe rust/target/release/onyxview.exe -Out dist/On
 
 OnyxView works entirely offline. It does not connect to the internet, collect usage data or send your files anywhere. It only keeps:
 
-- your preferences (language, volume, mute, loop, control-bar, aspect-ratio and decoding choices) and the resume positions of up to 500 video/audio files (with their paths) in `%APPDATA%\OnyxView\data\app.ron`;
+- your preferences (language, volume, mute, loop, control-bar, aspect-ratio, decoding and video-output choices) and the resume positions of up to 500 video/audio files (with their paths) in `%APPDATA%\OnyxView\data\app.ron`;
 - a small rotating log file at `%LOCALAPPDATA%\OnyxView\onyxview.log` to help diagnose crashes. It can contain the names and paths of files that failed to open.
 
 The optional **Open with** script only adds per-user registry entries, which `-Unregister` removes.

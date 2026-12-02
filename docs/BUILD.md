@@ -52,11 +52,16 @@ and zip size.
 
 ## Release (one file, built by CI)
 
-1. Make sure the Rust workflow is green on `main`.
-2. Tag and push: `git tag v2.0.0 && git push origin v2.0.0`.
-3. `.github/workflows/release.yml` runs `rust.yml` for the tag and attaches
+1. Set `version` in `rust/Cargo.toml` (and run `cargo check` so
+   `Cargo.lock` follows), add the version to `CHANGELOG.md`, and write the
+   release notes in `docs/release-notes/v<version>.md`.
+2. Make sure the Rust workflow is green on `main`.
+3. Tag and push: `git tag v2.0.0 && git push origin v2.0.0`. The tag must
+   match the Cargo version, or the release workflow stops.
+4. `.github/workflows/release.yml` runs `rust.yml` for the tag and attaches
    **one** file, `OnyxView-<version>-win64.zip`, to the GitHub Release for
-   that tag (it creates the release if it does not exist yet).
+   that tag. It creates the release if it does not exist yet, with the notes
+   file, published (not a draft or pre-release) and marked **Latest**.
 
 Do **not** split the build into `.partNN.rar` / `.001` volumes: a GitHub
 release asset may be up to 2 GB, and the zip is about 33 MB (72 MB

@@ -4,7 +4,9 @@ name: Release
 # packaged with libVLC and self-tested by rust.yml, and ONE file
 # (OnyxView-<version>-win64.zip) is attached to the GitHub Release for
 # that tag. GitHub release assets may be up to 2 GB each, so the build
-# never needs to be split into parts.
+# never needs to be split into parts. The tag must match the version in
+# rust/Cargo.toml; the release is published (not a draft or pre-release),
+# marked Latest, with docs/release-notes/<tag>.md as its notes.
 on:
   push:
     tags: ["v*"]
@@ -18,7 +20,26 @@ permissions:
   contents: read
 
 jobs:
+  version:
+    # the tag must name the version in rust/Cargo.toml (v2.0.0 <-> 2.0.0)
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref_name }}
+      - name: Tag matches the Cargo version
+        run: |
+          cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml | head -n 1)
+          echo "tag $TAG, Cargo.toml $cargo_version"
+          if [ "${TAG#v}" != "$cargo_version" ]; then
+            echo "::error::tag $TAG does not match rust/Cargo.toml version $cargo_version"
+            exit 1
+          fi
+
   build:
+    needs: version
     uses: ./.github/workflows/rust.yml
     with:
       ref: ${{ github.event.inputs.tag || github.ref_name }}
@@ -33,17 +54,27 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          path: src
+
       - uses: actions/download-artifact@v4
         with:
           name: OnyxView-rust-win64
 
-      - name: Attach to the GitHub Release
+      - name: Attach to the GitHub Release (published, marked Latest)
         run: |
           zip="OnyxView-${TAG#v}-win64.zip"
           mv OnyxView-rust-win64.zip "$zip"
           ls -l "$zip"
+          # release notes: docs/release-notes/<tag>.md when it exists
+          notes="src/docs/release-notes/$TAG.md"
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" "$zip" --clobber
+            gh release edit "$TAG" --draft=false --prerelease=false --latest
+          elif [ -f "$notes" ]; then
+            gh release create "$TAG" "$zip" --title "OnyxView ${TAG#v} — اونیکس‌ویو" --notes-file "$notes" --latest
           else
-            gh release create "$TAG" "$zip" --title "OnyxView $TAG" --generate-notes
+            gh release create "$TAG" "$zip" --title "OnyxView ${TAG#v} — اونیکس‌ویو" --generate-notes --latest
           fi
