@@ -153,8 +153,8 @@ mod win {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumChildWindows,
-        EnumWindows, GetClassNameW, GetMessageW, GetWindowRect, GetWindowTextW,
-        GetWindowThreadProcessId, HTTRANSPARENT, IsWindowVisible, MSG, PostThreadMessageW,
+        EnumWindows, GetClassNameW, GetMessageW, GetWindowRect, GetWindowThreadProcessId,
+        HTTRANSPARENT, InternalGetWindowText, IsWindowVisible, MSG, PostThreadMessageW,
         RegisterClassExW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
         ShowWindow, TranslateMessage, WM_NCHITTEST, WM_QUIT, WNDCLASSEXW, WS_CHILD,
         WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DISABLED, WS_EX_NOACTIVATE, WS_EX_NOPARENTNOTIFY,
@@ -388,13 +388,15 @@ mod win {
         })
     }
 
+    /// Never sends a message: GetWindowText would send WM_GETTEXT to
+    /// libVLC's window thread, which may itself be waiting on ours.
     fn info(h: HWND) -> super::WinInfo {
         let mut buf = [0u16; 256];
         // SAFETY: valid buffers of the given length; a stale handle just yields 0
         let (class, title, visible) = unsafe {
             let n = GetClassNameW(h, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
             let class = String::from_utf16_lossy(&buf[..n]);
-            let n = GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+            let n = InternalGetWindowText(h, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
             (
                 class,
                 String::from_utf16_lossy(&buf[..n]),
