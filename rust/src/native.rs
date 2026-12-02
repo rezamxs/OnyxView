@@ -83,6 +83,23 @@ pub struct WinInfo {
     pub rect: (i32, i32, i32, i32),
 }
 
+/// GUI smoke run: may the screen be captured now? While a video plays, not
+/// before libVLC has put its first picture of the CURRENT file on the
+/// screen (`first_picture_at`, UI clock) and the window has had `settle_s`
+/// to compose it: right after a playlist switch the old picture is gone
+/// and the new one not drawn yet, which would capture a black window. Gives
+/// up at `give_up_at` (a file that never shows a picture is then reported
+/// as it is, and CI fails on it).
+pub fn smoke_capture_ready(
+    video: bool,
+    first_picture_at: Option<f64>,
+    now: f64,
+    give_up_at: f64,
+) -> bool {
+    const SETTLE_S: f64 = 0.4;
+    !video || now >= give_up_at || first_picture_at.is_some_and(|t| now - t >= SETTLE_S)
+}
+
 #[cfg(windows)]
 pub use win::{
     HeadlessWindow, VideoHost, capture_screen, process_windows, window_rect, window_tree,
@@ -600,6 +617,19 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smoke_capture_waits_for_the_current_files_picture() {
+        // photos, audio, welcome: at once
+        assert!(smoke_capture_ready(false, None, 8.0, 12.0));
+        // a video that was just switched to: no picture yet -> wait
+        assert!(!smoke_capture_ready(true, None, 8.0, 12.0));
+        // first picture shown, not composed yet -> wait; then capture
+        assert!(!smoke_capture_ready(true, Some(7.9), 8.0, 12.0));
+        assert!(smoke_capture_ready(true, Some(7.5), 8.0, 12.0));
+        // never a picture: give up and report what is there
+        assert!(smoke_capture_ready(true, None, 12.0, 12.0));
+    }
 
     #[test]
     fn points_to_pixels_round_outward() {

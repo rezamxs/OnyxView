@@ -255,8 +255,13 @@ the dark theme is not active), the output (`native` / `memory`), libVLC's
 picture statistics, a capture of the SCREEN where the window is (Windows
 composes libVLC's Direct3D picture and egui there; egui's own screenshot
 has only egui's part) with the share of the picture area that is lit, and
-the app's windows (libVLC's video window must sit inside ours). CI uploads
-the screenshots as `OnyxView-ci-screenshots`. A `v*` tag runs the
+the app's windows (libVLC's video window must sit inside ours). The smoke
+run opens `clip.mp4`, whose 2 s siblings make the app switch files several
+times in 8 s; it captures only once the current file's first picture is on
+the screen (never between two files), and CI fails when the native picture
+is not visible after those switches (window hidden, no picture displayed,
+or under 50 % of the picture area lit). CI uploads the screenshots as
+`OnyxView-ci-screenshots`. A `v*` tag runs the
 same workflow from `release.yml` and attaches `OnyxView-<version>-win64.zip`
 to the release.
 

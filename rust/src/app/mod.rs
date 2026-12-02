@@ -339,6 +339,16 @@ impl OnyxApp {
             ctx.request_repaint_after(Duration::from_millis(200));
             return;
         }
+        // never capture between two files: wait for the current video's
+        // first picture (also when a switch came after the screenshot)
+        let video = self.media_active && self.kind() == Some(Kind::Video);
+        let first = self.perf.first.map(|f| f.0);
+        if !native::smoke_capture_ready(video, first, now, s.after_s + 4.0) {
+            self.smoke_shot = None;
+            self.last_activity = now;
+            ctx.request_repaint_after(Duration::from_millis(100));
+            return;
+        }
         // a screenshot of the window with the bar shown (CI artifact), then the report
         use std::sync::atomic::Ordering;
         match &self.smoke_shot {

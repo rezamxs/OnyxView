@@ -138,6 +138,18 @@ jobs:
             if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
             throw "GUI smoke test failed (view=$($r.view), vlc=$($r.vlc))"
           }
+          # The clips are 2 s, so after 8 s the app has moved through several
+          # files: the native picture must still be on the screen (libVLC's
+          # window inside ours, pictures displayed, the capture lit).
+          $name = $r.playlist[$r.index]
+          if ($r.output -eq "native") {
+            $lit = if ($r.screen -and $r.screen.picture) { $r.screen.picture.lit_share } else { 0 }
+            $line = "native picture after switching to $name (index $($r.index)): window $($r.native_window), $($r.vlc_stats.displayed) pictures displayed, {0:P0} of the picture lit on screen" -f $lit
+            $line
+            "### GUI smoke: $line" >> $env:GITHUB_STEP_SUMMARY
+            if ($name -eq "clip.mp4") { throw "GUI smoke test: the playlist did not move on from clip.mp4 (no file switch tested)" }
+            if ($r.native_window -ne "shown" -or $r.vlc_stats.displayed -lt 1 -or $lit -lt 0.5) { throw "GUI smoke test: the video is not visible after a file switch: $line" }
+          }
           "GUI smoke test passed on the $($r.renderer) renderer"
 
       - name: OpenGL for the GUI playback check (Mesa llvmpipe, CI only, not shipped)
