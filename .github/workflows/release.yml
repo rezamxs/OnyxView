@@ -74,7 +74,7 @@ jobs:
             gh release upload "$TAG" "$zip" --clobber
             gh release edit "$TAG" --draft=false --prerelease=false --latest
           elif [ -f "$notes" ]; then
-            gh release create "$TAG" "$zip" --title "OnyxView $TAG" --notes-file "$notes" --latest
+            gh release create "$TAG" "$zip" --title "OnyxView ${TAG#v} — اونیکس‌ویو" --notes-file "$notes" --latest
           else
-            gh release create "$TAG" "$zip" --title "OnyxView $TAG" --generate-notes --latest
+            gh release create "$TAG" "$zip" --title "OnyxView ${TAG#v} — اونیکس‌ویو" --generate-notes --latest
           fi
