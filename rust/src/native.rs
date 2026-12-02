@@ -72,8 +72,21 @@ pub fn picture_rect(d: (f32, f32, f32, f32), uv: (f32, f32, f32, f32)) -> (f32, 
     (d.0 - uv.0 * w, d.1 - uv.1 * h, w, h)
 }
 
+/// One window as Windows sees it (GUI smoke report: where libVLC's own
+/// video window ended up).
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct WinInfo {
+    pub class: String,
+    pub title: String,
+    pub visible: bool,
+    /// on the screen
+    pub rect: (i32, i32, i32, i32),
+}
+
 #[cfg(windows)]
-pub use win::{HeadlessWindow, VideoHost, capture_screen, window_rect};
+pub use win::{
+    HeadlessWindow, VideoHost, capture_screen, process_windows, window_rect, window_tree,
+};
 
 /// Not on Windows (local `cargo check` only): no native video window, the
 /// app falls back to drawing frames itself.
@@ -112,9 +125,17 @@ mod stub {
     pub fn window_rect(_hwnd: isize) -> Option<IRect> {
         None
     }
+    pub fn window_tree(_root: isize) -> Vec<super::WinInfo> {
+        Vec::new()
+    }
+    pub fn process_windows() -> Vec<super::WinInfo> {
+        Vec::new()
+    }
 }
 #[cfg(not(windows))]
-pub use stub::{HeadlessWindow, VideoHost, capture_screen, window_rect};
+pub use stub::{
+    HeadlessWindow, VideoHost, capture_screen, process_windows, window_rect, window_tree,
+};
 
 #[cfg(windows)]
 mod win {
@@ -128,13 +149,16 @@ mod win {
         ReleaseDC, SRCCOPY, SelectObject, SetWindowRgn,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-        GetWindowRect, HTTRANSPARENT, MSG, PostThreadMessageW, RegisterClassExW, SW_HIDE,
-        SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow, TranslateMessage,
-        WM_NCHITTEST, WM_QUIT, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-        WS_DISABLED, WS_EX_NOACTIVATE, WS_EX_NOPARENTNOTIFY, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumChildWindows,
+        EnumWindows, GetClassNameW, GetMessageW, GetWindowRect, GetWindowTextW,
+        GetWindowThreadProcessId, HTTRANSPARENT, IsWindowVisible, MSG, PostThreadMessageW,
+        RegisterClassExW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        ShowWindow, TranslateMessage, WM_NCHITTEST, WM_QUIT, WNDCLASSEXW, WS_CHILD,
+        WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_DISABLED, WS_EX_NOACTIVATE, WS_EX_NOPARENTNOTIFY,
+        WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
     fn wide(s: &str) -> Vec<u16> {
@@ -362,6 +386,61 @@ mod win {
             w: r.right - r.left,
             h: r.bottom - r.top,
         })
+    }
+
+    fn info(h: HWND) -> super::WinInfo {
+        let mut buf = [0u16; 256];
+        // SAFETY: valid buffers of the given length; a stale handle just yields 0
+        let (class, title, visible) = unsafe {
+            let n = GetClassNameW(h, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+            let class = String::from_utf16_lossy(&buf[..n]);
+            let n = GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+            (
+                class,
+                String::from_utf16_lossy(&buf[..n]),
+                IsWindowVisible(h) != 0,
+            )
+        };
+        let r = window_rect(h as isize).unwrap_or_default();
+        super::WinInfo {
+            class,
+            title,
+            visible,
+            rect: (r.x, r.y, r.w, r.h),
+        }
+    }
+
+    unsafe extern "system" fn collect(h: HWND, lp: LPARAM) -> i32 {
+        // SAFETY: `lp` is the &mut Vec<HWND> passed by the enumerating caller
+        unsafe { (*(lp as *mut Vec<HWND>)).push(h) };
+        1
+    }
+
+    /// Every window below `root` (libVLC's own video windows live inside ours).
+    pub fn window_tree(root: isize) -> Vec<super::WinInfo> {
+        let mut found: Vec<HWND> = Vec::new();
+        // SAFETY: the callback only pushes into `found`, alive for the call
+        unsafe { EnumChildWindows(root as HWND, Some(collect), &mut found as *mut _ as LPARAM) };
+        found.into_iter().map(info).collect()
+    }
+
+    /// The top-level windows of this process (a stray libVLC window shows up here).
+    pub fn process_windows() -> Vec<super::WinInfo> {
+        let mut found: Vec<HWND> = Vec::new();
+        // SAFETY: as above
+        unsafe { EnumWindows(Some(collect), &mut found as *mut _ as LPARAM) };
+        // SAFETY: plain queries
+        let me = unsafe { GetCurrentProcessId() };
+        found
+            .into_iter()
+            .filter(|&h| {
+                let mut pid = 0u32;
+                // SAFETY: valid out-pointer
+                unsafe { GetWindowThreadProcessId(h, &mut pid) };
+                pid == me
+            })
+            .map(info)
+            .collect()
     }
 
     impl Drop for VideoHost {

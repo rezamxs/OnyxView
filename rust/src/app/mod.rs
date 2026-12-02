@@ -431,6 +431,17 @@ impl OnyxApp {
                 Err(e) => e.clone(),
             }),
             "screen": self.screen_check(s.report.with_extension("screen.png")),
+            // libVLC's statistics for the current file (pictures displayed /
+            // lost), and where Windows has the windows: libVLC's own video
+            // window must sit inside ours, never as a separate top-level one
+            "vlc_stats": match &self.engine {
+                Some(Ok(e)) if self.media_active => e.frame_stats().map(|(shown, lost)| serde_json::json!({"displayed": shown, "lost": lost})),
+                _ => None,
+            },
+            "windows": serde_json::json!({
+                "children": self.main_hwnd.map(native::window_tree).unwrap_or_default(),
+                "top_level": native::process_windows(),
+            }),
             "perf": perf,
             "dark_theme": theme::is_dark(ctx),
             "button_fill": format!("{:?}", theme::button_fill(ctx).to_array()),
