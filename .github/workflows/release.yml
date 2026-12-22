@@ -1,19 +1,15 @@
 name: Release
 
-# Push a tag like v2.0.0 -> the Rust app is checked, tested, built,
-# packaged with libVLC and self-tested by rust.yml, and ONE file
-# (OnyxView-<version>-win64.zip) is attached to the GitHub Release for
-# that tag. GitHub release assets may be up to 2 GB each, so the build
-# never needs to be split into parts. The tag must match the version in
-# rust/Cargo.toml; the release is published (not a draft or pre-release),
-# marked Latest, with docs/release-notes/<tag>.md as its notes.
+# Push a tag like v2.0.1 -> rust.yml checks, tests, builds the Inno Setup
+# installer (`OnyxView-<version>-Setup.exe` + `.sha256`), and attaches them to
+# the GitHub Release for that tag.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to (re)build and attach the zip to, e.g. v2.0.0"
+        description: "Existing tag to (re)build and attach the installer to, e.g. v2.0.0"
         required: true
 
 permissions:
@@ -21,12 +17,11 @@ permissions:
 
 jobs:
   version:
-    # the tag must name the version in rust/Cargo.toml (v2.0.0 <-> 2.0.0)
     runs-on: ubuntu-latest
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.inputs.tag || github.ref_name }}
       - name: Tag matches the Cargo version
@@ -54,27 +49,33 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TAG }}
           path: src
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: OnyxView-rust-win64
+          name: OnyxView-win64-installer
 
-      - name: Attach to the GitHub Release (published, marked Latest)
+      # Optional code-signing hook: add SIGN_PFX_BASE64 and SIGN_PASSWORD
+      # repository secrets and sign OnyxView-*-Setup.exe (and OnyxView.exe
+      # inside rust.yml before ISCC runs) with signtool.exe.
+      # - name: Sign installer (when certificate secrets are configured)
+      #   if: ${{ secrets.SIGN_PFX_BASE64 != '' }}
+      #   run: | ...
+
+      - name: Attach installer and sha256 to GitHub Release
         run: |
-          zip="OnyxView-${TAG#v}-win64.zip"
-          mv OnyxView-rust-win64.zip "$zip"
-          ls -l "$zip"
-          # release notes: docs/release-notes/<tag>.md when it exists
+          exe="OnyxView-${TAG#v}-Setup.exe"
+          sha="${exe}.sha256"
+          ls -l "$exe" "$sha"
           notes="src/docs/release-notes/$TAG.md"
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" "$zip" --clobber
+            gh release upload "$TAG" "$exe" "$sha" --clobber
             gh release edit "$TAG" --draft=false --prerelease=false --latest
           elif [ -f "$notes" ]; then
-            gh release create "$TAG" "$zip" --title "OnyxView ${TAG#v} — اونیکس‌ویو" --notes-file "$notes" --latest
+            gh release create "$TAG" "$exe" "$sha" --title "OnyxView ${TAG#v} — اونیکس‌ویو" --notes-file "$notes" --latest
           else
-            gh release create "$TAG" "$zip" --title "OnyxView ${TAG#v} — اونیکس‌ویو" --generate-notes --latest
+            gh release create "$TAG" "$exe" "$sha" --title "OnyxView ${TAG#v} — اونیکس‌ویو" --generate-notes --latest
           fi

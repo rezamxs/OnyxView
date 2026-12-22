@@ -9,9 +9,9 @@
 
 > One playlist for everything in a folder: photos, GIFs, voice notes and videos, with Next and Previous instead of opening files one by one.
 
-OnyxView is a minimal media viewer for Windows with a dark, glass-style interface. Select a handful of files in Explorer (or open a whole folder), open them with OnyxView, and walk through all of them in one window. It is written in Rust (egui) and plays video and audio through libVLC 3.0.24, which ships inside the zip, so VLC does not need to be installed. The project was called UniViewer before it was renamed to OnyxView.
+OnyxView is a minimal media viewer for Windows with a dark, glass-style interface. Select a handful of files in Explorer (or open a whole folder), open them with OnyxView, and walk through all of them in one window. It is written in Rust (egui), plays video and audio through libVLC 3.0.24, and decodes HEIC/AVIF through runtime-loaded libheif + libde265 (LGPL-3.0+) + dav1d (BSD-2-Clause), all included in the installer so nothing else needs to be installed. The project was called UniViewer before it was renamed to OnyxView.
 
-**[Download the latest version (OnyxView-2.0.0-win64.zip)](https://github.com/rezamxs/OnyxView/releases/latest)** · Windows 10/11 x64 · portable, no installer
+**[Download the latest version (OnyxView-2.0.0-Setup.exe)](https://github.com/rezamxs/OnyxView/releases/latest)** · Windows 10/11 x64 · per-user installer (no admin required)
 
 ## What's new in 2.0
 
@@ -44,26 +44,20 @@ The earlier Python/PySide6 version is still available as [release v1.0.1](https:
 - **Playlist sidebar** with thumbnails built in the background, so big folders stay responsive.
 - **English and Persian (فارسی)** interface with right-to-left layout; your choice is remembered.
 
-## Download and install
+## Download, install and uninstall
 
-1. Go to the [latest release](https://github.com/rezamxs/OnyxView/releases/latest) and download **`OnyxView-2.0.0-win64.zip`** (one file, under *Assets*).
-2. Right-click the zip → **Extract All…**, extract it anywhere (for example `Documents\OnyxView`) and run `OnyxView.exe` inside the `OnyxView` folder. Keep the whole folder together: the exe needs the libVLC files next to it. It is portable: there is no installer and nothing is written to Program Files.
-3. **Windows SmartScreen:** the exe is not code-signed, so Windows may show *"Windows protected your PC"* the first time. Click **More info → Run anyway**. Only do this for a zip you downloaded from this repository's Releases page.
-4. Optional: add OnyxView to Explorer's **Open with** menu for your user account (no admin rights needed). In the extracted `OnyxView` folder run:
-
-   ```bat
-   powershell -ExecutionPolicy Bypass -File scripts\register_open_with.ps1
-   ```
-
-   Run the same command with `-Unregister` to remove it. If you move the folder later, run it again.
+1. Go to the [latest release](https://github.com/rezamxs/OnyxView/releases/latest) and download **`OnyxView-<version>-Setup.exe`** (and optional `.sha256` checksum).
+2. Run the installer. By default it installs **per user** (no admin rights needed) into `%LOCALAPPDATA%\Programs\OnyxView`, adds a Start Menu shortcut (optional Desktop shortcut), and registers OnyxView in Explorer's **Open with** menu for all supported media types (with `FriendlyAppName`). Running a newer installer upgrades in place.
+3. **Windows SmartScreen:** the exe and installer are not code-signed yet, so Windows may show *"Windows protected your PC"* the first time. Click **More info → Run anyway**. Only do this for a file downloaded from this repository's Releases page (and verify its `.sha256`).
+4. **Uninstall:** remove OnyxView from **Settings → Apps → Installed apps**. The uninstaller removes the shortcuts and all Explorer **Open with** / registry entries cleanly.
 
 ### If video doesn't show correctly
 
-If a video stays black, flickers, or the picture sits in the wrong place, open **⋯ → Settings** and turn on **Draw video inside the app (compatibility)**. You can also try turning **Hardware video decoding** off there. The log at `%LOCALAPPDATA%\OnyxView\onyxview.log` helps when you report a problem.
+If a video stays black, flickers, or the picture sits in the wrong place, open **⋯ → Settings** and turn on **Draw video inside the app (compatibility)**. You can also try turning **Hardware video decoding** off there. The log at `%APPDATA%\OnyxView\onyxview.log` helps when you report a problem.
 
 ### Requirements
 
-- Windows 10 or 11, 64-bit. Nothing else: libVLC is bundled.
+- Windows 10 or 11, 64-bit. Nothing else: libVLC, libheif, libde265 and dav1d are bundled. If the HEIC/AVIF DLLs are removed or missing, OnyxView stays running and shows a clear "HEIC/AVIF not supported" message.
 - Graphics: video is drawn by libVLC with Direct3D (11, or 9 on old drivers). The interface uses OpenGL when it works, otherwise DirectX 12 (or Windows' software renderer).
 
 ## Usage
@@ -133,12 +127,15 @@ pwsh rust/scripts/package.ps1 -Exe rust/target/release/onyxview.exe -Out dist/On
 OnyxView works entirely offline. It does not connect to the internet, collect usage data or send your files anywhere. It only keeps:
 
 - your preferences (language, volume, mute, loop, control-bar, aspect-ratio, decoding and video-output choices) and the resume positions of up to 500 video/audio files (with their paths) in `%APPDATA%\OnyxView\data\app.ron`;
-- a small rotating log file at `%LOCALAPPDATA%\OnyxView\onyxview.log` to help diagnose crashes. It can contain the names and paths of files that failed to open.
+- a small rotating log file at `%APPDATA%\OnyxView\onyxview.log` to help diagnose crashes. It can contain the names and paths of files that failed to open.
 
-The optional **Open with** script only adds per-user registry entries, which `-Unregister` removes.
+On first launch after upgrading from v2.0.0 or a portable copy, any existing `app.ron` / `onyxview.log` found next to `OnyxView.exe` or in `%LOCALAPPDATA%\OnyxView\` is copied into `%APPDATA%\OnyxView\` (without overwriting newer data).
 
 ## License
 
 [MIT](LICENSE). Icons: [Lucide](https://lucide.dev) (ISC). Font: Vazirmatn (SIL OFL 1.1).
 
-The release zip also carries VideoLAN's unmodified libVLC 3.0.24: `libvlc.dll`/`libvlccore.dll` are LGPL-2.1+, and several bundled VLC plugins are GPL-2.0+, so treat the distributed zip as GPL-2.0+ for those parts. Keep `THIRD-PARTY.txt` (with the pinned source link) and `libvlc-COPYING.txt` when you redistribute it.
+The installer also carries:
+
+- VideoLAN's unmodified **libVLC 3.0.24**: `libvlc.dll`/`libvlccore.dll` are LGPL-2.1+, and several bundled VLC plugins are GPL-2.0+, so treat the distributed package as GPL-2.0+ for those parts. Keep `THIRD-PARTY.txt` and `libvlc-COPYING.txt` when redistributing.
+- **libheif 1.23.7** (LGPL-3.0+), **libde265 1.1.3** (LGPL-3.0+) and **dav1d 1.5.5** (BSD-2-Clause), built from sha256-pinned official upstream sources without `x265` / GPL encoders, loaded dynamically at runtime via `libloading` (`heif.dll`, `libde265.dll`, `dav1d.dll`). Their license files (`libheif-COPYING.txt`, `libde265-COPYING.txt`, `dav1d-COPYING.txt`) and DLL sha256 checksums are included in `THIRD-PARTY.txt`.

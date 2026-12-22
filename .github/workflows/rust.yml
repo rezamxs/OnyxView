@@ -1,11 +1,12 @@
 name: Rust
 
-# OnyxView (rust/): checks, tests, a release build packaged with the
-# checksum-pinned libVLC, a headless self-test of the BUILT app and a GUI
-# smoke run, then one zip as an artifact. release.yml reuses this workflow.
+# OnyxView (rust/): format, clippy, cargo audit, cargo deny, tests, release
+# build, LGPL/BSD libheif+libde265+dav1d DLL build, packaging + Inno Setup
+# installer, headless self-test and GUI smoke/perf checks. release.yml reuses
+# this workflow.
 on:
   push:
-    branches: [main, rust/port]
+    branches: [main, rust/port, fix/onyxview-v2.1]
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -33,17 +34,34 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: rust
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Security audit (cargo audit)
+        uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
+        with:
+          token: ${{ github.token }}
+          working-directory: rust
+
+      - name: License and advisory check (cargo deny)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check advisories licenses sources
+          arguments: --manifest-path rust/Cargo.toml --config rust/deny.toml
 
       - name: Format check
         working-directory: rust
@@ -57,16 +75,32 @@ jobs:
         working-directory: rust
         run: cargo test --locked
 
+      - name: Cache LGPL/BSD HEIF+AVIF DLLs
+        id: heif-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/heif
+          key: heif-win64-${{ hashFiles('rust/scripts/libheif.env', 'rust/scripts/build_heif.ps1') }}
+
+      - name: Build LGPL/BSD libheif + libde265 + dav1d DLLs
+        if: steps.heif-cache.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install meson ninja
+          # Initialize MSVC x64 developer environment for cmake/meson
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -property installationPath
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+          if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found at $vcvars" }
+          cmd /c "`"$vcvars`" && pwsh -NoProfile -File rust\scripts\build_heif.ps1 -Out build\heif"
+          if ($LASTEXITCODE -ne 0) { throw "build_heif.ps1 failed ($LASTEXITCODE)" }
+
       - name: Release build
         working-directory: rust
         run: cargo build --release --locked
 
-      - name: Package (exe + checksum-pinned libVLC)
-        run: ./rust/scripts/package.ps1 -Exe rust/target/release/onyxview.exe -Out dist/OnyxView
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
+      - name: Package + Inno Setup installer
+        run: ./rust/scripts/package.ps1 -Exe rust/target/release/onyxview.exe -Out dist/OnyxView -HeifDir build/heif -BuildInstaller -InstallerOut dist
 
       - name: Sample media
         run: |
@@ -79,7 +113,6 @@ jobs:
             Get-Content $skipped
             "### Skipped sample formats: $((Get-Content $skipped) -join '; ')" >> $env:GITHUB_STEP_SUMMARY
           } else { "All optional sample formats were made." }
-          # the formats the port promises must really be tested, not skipped
           $required = "clip-4k.mp4", "clip-av1.mkv", "clip-hevc10.mkv", "clip.rmvb", "clip.wmv",
                       "tracks.mkv", "clip-h264.ts", "clip-sub.ts", "clip-mpeg2.ts", "clip.srt",
                       "perf-1080p24.mp4", "perf-2160p30.mp4"
@@ -97,13 +130,12 @@ jobs:
           if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "the built app did not finish its self-test within 300 s" }
           if (Test-Path $report) { Get-Content $report -Raw } else { "no report written" }
           if (Test-Path $report) {
-            # the real-time numbers in the job summary
             (Get-Content $report -Raw | ConvertFrom-Json).files.PSObject.Properties |
               Where-Object { $_.Name -like "perf-*" } |
               ForEach-Object { "### Self-test $($_.Name): $($_.Value.detail)" >> $env:GITHUB_STEP_SUMMARY }
           }
           if ($p.ExitCode -ne 0) {
-            $log = Join-Path $env:LOCALAPPDATA "OnyxView\onyxview.log"
+            $log = Join-Path $env:APPDATA "OnyxView\onyxview.log"
             if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
             throw "self-test of the built app failed (exit code $($p.ExitCode))"
           }
@@ -119,9 +151,8 @@ jobs:
           $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\clip.mp4')`"" -PassThru
           $null = $p.Handle
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the GUI did not close within 120 s" }
-          # without OpenGL the app restarts itself on wgpu: wait for that one too
           Wait-Process -Name OnyxView -Timeout 120 -ErrorAction SilentlyContinue
-          $log = Join-Path $env:LOCALAPPDATA "OnyxView\onyxview.log"
+          $log = Join-Path $env:APPDATA "OnyxView\onyxview.log"
           if (-not (Test-Path $report)) {
             if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
             throw "no smoke report (exit code $($p.ExitCode))"
@@ -130,17 +161,11 @@ jobs:
           $raw
           if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 40 }
           $r = $raw | ConvertFrom-Json
-          # Opening one file loads its folder; the 2 s clip ends and the app
-          # moves on, so check that video frames were drawn, nothing failed,
-          # and the app is still showing media (not an error page).
           if (-not $r.dark_theme) { throw "GUI smoke test: the dark theme is not active (button fill $($r.button_fill)): toolbar buttons would be blank" }
           if ($r.vlc -ne "ok" -or -not $r.video_frame -or $r.view -in "error", "welcome", "loading" -or $r.failed.Count -gt 0) {
             if (Test-Path $log) { "--- onyxview.log ---"; Get-Content $log -Tail 80 }
             throw "GUI smoke test failed (view=$($r.view), vlc=$($r.vlc))"
           }
-          # The clips are 2 s, so after 8 s the app has moved through several
-          # files: the native picture must still be on the screen (libVLC's
-          # window inside ours, pictures displayed, the capture lit).
           $name = $r.playlist[$r.index]
           if ($r.output -eq "native") {
             $lit = if ($r.screen -and $r.screen.picture) { $r.screen.picture.lit_share } else { 0 }
@@ -152,14 +177,15 @@ jobs:
           }
           "GUI smoke test passed on the $($r.renderer) renderer"
 
-      - name: OpenGL for the GUI playback check (Mesa llvmpipe, CI only, not shipped)
+      - name: OpenGL for the GUI playback check (Mesa llvmpipe, sha256-pinned, CI only)
         run: |
-          # The runner has no GPU and no OpenGL driver, so the app falls back
-          # to wgpu on WARP there. Real PCs run the OpenGL (glow) renderer:
-          # give a COPY of the app Mesa's software OpenGL to measure that path.
           $ver = "26.3.1"
+          $expected = "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
           Invoke-WebRequest "https://github.com/pal1000/mesa-dist-win/releases/download/$ver/mesa3d-$ver-release-msvc.7z" -OutFile mesa.7z
+          $actual = (Get-FileHash mesa.7z -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $expected) { Remove-Item mesa.7z -Force; throw "Mesa sha256 mismatch: $actual != $expected" }
           7z x mesa.7z -omesa x64\* -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z failed to extract Mesa ($LASTEXITCODE)" }
           New-Item -ItemType Directory dist-gl | Out-Null
           Copy-Item dist\OnyxView dist-gl -Recurse
           Copy-Item mesa\x64\*.dll dist-gl\OnyxView\
@@ -171,14 +197,6 @@ jobs:
           ONYXVIEW_SMOKE_SECONDS: "10"
           GALLIUM_DRIVER: llvmpipe
         run: |
-          # The app plays video through libVLC's NATIVE output (Direct3D into
-          # a child window; egui only draws the bar), so the gate is libVLC's
-          # own clock and statistics inside the running app: media clock
-          # >= 0.95x wall clock, >= 80 % of the film's pictures displayed,
-          # <= 5 % lost. Run on OpenGL (as on real PCs) and on the wgpu/WARP
-          # fallback; egui's UI fps is reported only (it no longer carries
-          # the video). The in-app drawing (compatibility setting, vmem) is
-          # measured too, report-only.
           function Run-Perf($exe, $name, $extra) {
             $report = Join-Path $PWD "$name-report.json"
             $env:ONYXVIEW_SMOKE = $report
@@ -186,8 +204,7 @@ jobs:
             $p = Start-Process $exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\perf-1080p24.mp4')`"" -PassThru
             $null = $p.Handle
             if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the GUI did not close within 120 s" }
-          # without OpenGL the app restarts itself on wgpu: wait for that one too
-          Wait-Process -Name OnyxView -Timeout 120 -ErrorAction SilentlyContinue
+            Wait-Process -Name OnyxView -Timeout 120 -ErrorAction SilentlyContinue
             foreach ($k in $extra.Keys) { Remove-Item "env:$k" }
             if (-not (Test-Path $report)) { throw "no $name report (exit code $($p.ExitCode))" }
             $raw = Get-Content $report -Raw
@@ -211,12 +228,9 @@ jobs:
           $r, $f, $line = Run-Perf "dist-gl\OnyxView\OnyxView.exe" "perf-gl" @{}
           if ($r.renderer -ne "glow") { throw "Mesa's OpenGL did not load: $line" }
           Check-Native $r $f $line
-          # the shipped app on this runner: OpenGL fails, it restarts on wgpu
-          # (WARP); egui's own fps there is reported only
           $r, $f, $line = Run-Perf "dist\OnyxView\OnyxView.exe" "perf" @{}
           if ($r.renderer -ne "wgpu") { throw "expected the wgpu fallback here: $line" }
           Check-Native $r $f $line
-          # compatibility setting: frames drawn by egui (vmem), report-only
           $r, $f, $line = Run-Perf "dist-gl\OnyxView\OnyxView.exe" "perf-gl-vmem" @{ ONYXVIEW_VIDEO_OUT = "vmem" }
           if ($r.output -ne "memory") { throw "ONYXVIEW_VIDEO_OUT=vmem did not select the in-app drawing: $line" }
 
@@ -230,7 +244,6 @@ jobs:
           $p = Start-Process dist\OnyxView\OnyxView.exe -ArgumentList "`"$(Join-Path $PWD 'selftest-media\sample.png')`"" -PassThru
           $null = $p.Handle
           if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "the GUI did not close within 120 s" }
-          # without OpenGL the app restarts itself on wgpu: wait for that one too
           Wait-Process -Name OnyxView -Timeout 120 -ErrorAction SilentlyContinue
           if (-not (Test-Path $report)) { throw "no report (exit code $($p.ExitCode))" }
           $r = Get-Content $report -Raw | ConvertFrom-Json
@@ -238,7 +251,7 @@ jobs:
 
       - name: Upload GUI screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: OnyxView-ci-screenshots
           path: |
@@ -247,24 +260,23 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-      - name: Zip and measure
+      - name: Measure and upload installer
         run: |
-          $files = Get-ChildItem dist\OnyxView -Recurse -File
-          $unpacked = ($files | Measure-Object Length -Sum).Sum
-          Compress-Archive -Path dist\OnyxView -DestinationPath OnyxView-rust-win64.zip -CompressionLevel Optimal -Force
-          $zip = (Get-Item OnyxView-rust-win64.zip).Length
-          $line = "Rust build: unpacked {0:N1} MB ({1} bytes, {2} files), zip {3:N1} MB ({4} bytes). Python v1.0.1 build: 120.8 MB unpacked, 48.2 MB zip" -f ($unpacked / 1MB), $unpacked, $files.Count, ($zip / 1MB), $zip
-          $line
+          $setup = Get-Item dist\OnyxView-*-Setup.exe
+          $sha = "$($setup.FullName).sha256"
+          $unpacked = (Get-ChildItem dist\OnyxView -Recurse -File | Measure-Object Length -Sum).Sum
+          $line = "OnyxView build: unpacked {0:N1} MB, installer {1} ({2:N1} MB)" -f ($unpacked / 1MB), $setup.Name, ($setup.Length / 1MB)
+          Write-Host $line
           "### $line" >> $env:GITHUB_STEP_SUMMARY
-          "Largest files:"
-          $files | Sort-Object Length -Descending | Select-Object -First 20 |
-            ForEach-Object { "{0,8:N2} MB  {1}" -f ($_.Length / 1MB), $_.FullName.Substring((Resolve-Path dist\OnyxView).Path.Length + 1) }
+          Get-Content $sha
 
-      - name: Upload zip
-        uses: actions/upload-artifact@v4
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: OnyxView-rust-win64
-          path: OnyxView-rust-win64.zip
+          name: OnyxView-win64-installer
+          path: |
+            dist/OnyxView-*-Setup.exe
+            dist/OnyxView-*-Setup.exe.sha256
           compression-level: 0
           retention-days: 14
           if-no-files-found: error

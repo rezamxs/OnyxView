@@ -1,41 +1,26 @@
-name: Probe
+name: Lockfile
 
 on:
-  push:
-    branches: [fix/onyxview-v2.1]
-    paths: [".github/workflows/probe.yml"]
   workflow_dispatch:
 
 jobs:
-  probe:
+  lock:
     runs-on: windows-latest
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Inspect libheif-Windowsbinary v1.23.7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: stable
+      - name: Update Cargo.lock
+        working-directory: rust
         run: |
-          $url = "https://github.com/pphh77/libheif-Windowsbinary/releases/download/v1.23.7/libheif-builder-1.23.7-windows-x86_64.7z"
-          Invoke-WebRequest -Uri $url -OutFile libheif.7z
-          $hash = (Get-FileHash libheif.7z -Algorithm SHA256).Hash.ToLower()
-          Write-Host "SHA256: $hash"
-          if ($hash -ne "0a7ec1eaa0be0367a4ba6f54e51fed347ec03c4664d988c3b4a25006f29231cf") { throw "hash mismatch" }
-          7z x -y -oheif libheif.7z | Out-Null
-          Get-ChildItem heif -Recurse -File | Where-Object { $_.Extension -in ".dll",".txt",".md" -or $_.Name -match "LICENSE|COPYING" } | ForEach-Object { "{0,10}  {1}" -f $_.Length, $_.FullName.Substring((Resolve-Path heif).Path.Length + 1) }
-          $dumpbin = Get-ChildItem "C:\Program Files\Microsoft Visual Studio" -Recurse -Filter "dumpbin.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
-          if ($dumpbin) {
-            Write-Host "=== dumpbin ==="
-            Get-ChildItem heif -Recurse -Filter "*.dll" | Where-Object { $_.Name -match "heif|de265|dav1d" } | ForEach-Object {
-              Write-Host "--- $($_.Name) ---"
-              & $dumpbin /dependents $_.FullName | Select-String -Pattern "\.dll"
-            }
-            $hdll = Get-ChildItem heif -Recurse -Filter "*heif*.dll" | Select-Object -First 1 -ExpandProperty FullName
-            if ($hdll) {
-              Write-Host "=== heif exports (subset) ==="
-              & $dumpbin /exports $hdll | Select-String -Pattern "heif_(init|deinit|context_alloc|context_free|context_set_maximum_image_size_limit|context_read_from_memory|context_get_primary_image_handle|image_handle_get_width|image_handle_get_height|image_handle_release|decode_image|image_get_plane_readonly|image_release|decoding_options_alloc|decoding_options_free)"
-            }
-          }
-          Write-Host "=== Inno Setup check ==="
-          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
-          if ($iscc) { Write-Host "ISCC: $($iscc.Source)" } else { Write-Host "ISCC default: $(Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')" }
+          cargo metadata --format-version 1 > $null
+          if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: updated-cargo-lock
+          path: rust/Cargo.lock
+          if-no-files-found: error
