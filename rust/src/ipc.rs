@@ -172,7 +172,11 @@ pub fn decode(buf: &[u8]) -> Vec<PathBuf> {
 
 /// Read until EOF, rejecting payloads larger than `max_bytes` or taking longer
 /// than `timeout`. Works on non-blocking streams (`WouldBlock`).
-fn read_with_timeout(reader: &mut impl Read, max_bytes: u64, timeout: Duration) -> io::Result<Vec<u8>> {
+fn read_with_timeout(
+    reader: &mut impl Read,
+    max_bytes: u64,
+    timeout: Duration,
+) -> io::Result<Vec<u8>> {
     let deadline = Instant::now() + timeout;
     let mut out = Vec::new();
     let mut chunk = [0u8; 8192];
@@ -181,7 +185,10 @@ fn read_with_timeout(reader: &mut impl Read, max_bytes: u64, timeout: Duration) 
             Ok(0) => return Ok(out),
             Ok(n) => {
                 if (out.len() + n) as u64 > max_bytes {
-                    return Err(io::Error::new(ErrorKind::InvalidData, "IPC payload too large"));
+                    return Err(io::Error::new(
+                        ErrorKind::InvalidData,
+                        "IPC payload too large",
+                    ));
                 }
                 out.extend_from_slice(&chunk[..n]);
             }
@@ -218,11 +225,18 @@ pub fn forward(paths: &[PathBuf]) -> bool {
             windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(pid);
         }
     }
-    log::debug!("ipc::forward handed off {} path(s) in {} ms", paths.len(), t0.elapsed().as_millis());
+    log::debug!(
+        "ipc::forward handed off {} path(s) in {} ms",
+        paths.len(),
+        t0.elapsed().as_millis()
+    );
     true
 }
 
-fn create_listener(n: Name<'static>, _sid: Option<&str>) -> io::Result<interprocess::local_socket::Listener> {
+fn create_listener(
+    n: Name<'static>,
+    _sid: Option<&str>,
+) -> io::Result<interprocess::local_socket::Listener> {
     let opts = ListenerOptions::new()
         .name(n)
         .nonblocking(ListenerNonblockingMode::Stream);
@@ -230,7 +244,8 @@ fn create_listener(n: Name<'static>, _sid: Option<&str>) -> io::Result<interproc
     let opts = {
         use interprocess::os::windows::local_socket::ListenerOptionsExt;
         use interprocess::os::windows::security_descriptor::SecurityDescriptor;
-        let sid = _sid.ok_or_else(|| io::Error::new(ErrorKind::PermissionDenied, "missing user SID"))?;
+        let sid =
+            _sid.ok_or_else(|| io::Error::new(ErrorKind::PermissionDenied, "missing user SID"))?;
         let sddl = widestring::U16CString::from_str(user_sddl(sid))
             .map_err(|e| io::Error::new(ErrorKind::InvalidInput, e))?;
         let sd = SecurityDescriptor::deserialize(&sddl)?;
@@ -313,15 +328,23 @@ mod tests {
     fn real_sid_and_secured_pipe_work_with_hung_client_timeout() {
         let sid = current_user_sid().expect("current_user_sid");
         assert!(sid.starts_with("S-1-"), "{sid}");
-        let sock = format!("OnyxViewTest-{}-{:x}", std::process::id(), Instant::now().elapsed().as_nanos());
-        let n1 = sock.clone().to_ns_name::<GenericNamespaced>().expect("name");
+        let sock = format!(
+            "OnyxViewTest-{}-{:x}",
+            std::process::id(),
+            Instant::now().elapsed().as_nanos()
+        );
+        let n1 = sock
+            .clone()
+            .to_ns_name::<GenericNamespaced>()
+            .expect("name");
         let n2 = sock.to_ns_name::<GenericNamespaced>().expect("name");
         let listener = create_listener(n1, Some(&sid)).expect("secured listener");
         let (tx, rx) = std::sync::mpsc::channel();
         let handle = std::thread::spawn(move || {
             for conn in listener.incoming().take(2) {
                 if let Ok(mut conn) = conn
-                    && let Ok(buf) = read_with_timeout(&mut conn, MAX_IPC_BYTES, Duration::from_millis(150))
+                    && let Ok(buf) =
+                        read_with_timeout(&mut conn, MAX_IPC_BYTES, Duration::from_millis(150))
                 {
                     let _ = tx.send(decode(&buf));
                 }
@@ -333,10 +356,14 @@ mod tests {
         // Client 2 must still be served after client 1 times out.
         let mut ok_client = Stream::connect(n2).expect("client 2");
         assert!(ok_client.peer_creds().ok().and_then(|c| c.pid()).is_some());
-        ok_client.write_all(&encode(&[PathBuf::from("ok.mp4")])).expect("write");
+        ok_client
+            .write_all(&encode(&[PathBuf::from("ok.mp4")]))
+            .expect("write");
         ok_client.flush().expect("flush");
         drop(ok_client);
-        let got = rx.recv_timeout(Duration::from_secs(2)).expect("client 2 received");
+        let got = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("client 2 received");
         assert_eq!(got, vec![PathBuf::from("ok.mp4")]);
         drop(hung);
         let _ = handle.join();

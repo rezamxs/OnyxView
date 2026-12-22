@@ -64,15 +64,15 @@ pub fn migrate_legacy_data() {
     let dst_dir = data_dir();
     let dst_log = dst_dir.join("onyxview.log");
     let dst_ron = dst_dir.join("data").join("app.ron");
-    migrate_from(exe_dir.as_deref(), legacy_local_dir().as_deref(), &dst_ron, &dst_log);
+    migrate_from(
+        exe_dir.as_deref(),
+        legacy_local_dir().as_deref(),
+        &dst_ron,
+        &dst_log,
+    );
 }
 
-fn migrate_from(
-    exe_dir: Option<&Path>,
-    local_dir: Option<&Path>,
-    dst_ron: &Path,
-    dst_log: &Path,
-) {
+fn migrate_from(exe_dir: Option<&Path>, local_dir: Option<&Path>, dst_ron: &Path, dst_log: &Path) {
     if let Some(exe) = exe_dir {
         copy_if_missing(&exe.join("data").join("app.ron"), dst_ron);
         copy_if_missing(&exe.join("app.ron"), dst_ron);

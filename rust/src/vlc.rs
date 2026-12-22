@@ -409,7 +409,10 @@ impl Engine {
             (f.video_set_mouse_input)(mp_memory, 0);
             (f.video_set_key_input)(mp_memory, 0);
         }
-        log::debug!("libVLC Engine::new took {} ms", init_t0.elapsed().as_millis());
+        log::debug!(
+            "libVLC Engine::new took {} ms",
+            init_t0.elapsed().as_millis()
+        );
         Ok(Self {
             f,
             inst,
@@ -444,7 +447,10 @@ impl Engine {
                 // SAFETY: live instance; released in Drop
                 let mp = unsafe { (self.f.mp_new)(self.inst) };
                 if mp.is_null() {
-                    log::error!("native media player could not be created: {}", errmsg(&self.f));
+                    log::error!(
+                        "native media player could not be created: {}",
+                        errmsg(&self.f)
+                    );
                     return;
                 }
                 // SAFETY: live player; app handles mouse and keyboard input

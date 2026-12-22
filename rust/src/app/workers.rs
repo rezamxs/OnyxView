@@ -64,7 +64,8 @@ impl FsWorker {
                             let built = playlist::build_playlist(&paths);
                             let (list, keys, start) = if replace {
                                 let start = playlist::start_index(&paths, &built);
-                                let keys = built.iter().map(|p| playlist::resolved_key(p)).collect();
+                                let keys =
+                                    built.iter().map(|p| playlist::resolved_key(p)).collect();
                                 (built, keys, start)
                             } else {
                                 let mut seen = existing_keys;
