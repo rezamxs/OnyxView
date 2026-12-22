@@ -2,6 +2,27 @@
 
 All notable changes to OnyxView. Versions follow [semantic versioning](https://semver.org).
 
+## [2.1.0] - 2026-12-23
+
+### Added
+- Per-user Windows installer (`OnyxView-2.1.0-Setup.exe` + `.sha256`) built with Inno Setup: installs into `%LOCALAPPDATA%\Programs\OnyxView` without admin rights, adds Start menu (and optional desktop) shortcut, registers `Open with` for all 41 supported extensions with `FriendlyAppName`, supports in-place upgrades, and cleanly removes registrations on uninstall.
+- Automatic migration of existing settings/resume data and legacy `%LOCALAPPDATA%\OnyxView\onyxview.log` to `%APPDATA%\OnyxView`.
+- `cargo audit` and `cargo deny` (advisories, licenses, sources) checks in CI, plus `sha256` pinning for Mesa and commit-SHA pinning for GitHub Actions.
+
+### Changed
+- Replaced the AGPL-3.0 `heic` crate with runtime-loaded LGPL/BSD `libheif` 1.23.7 + `libde265` 1.1.3 + `dav1d` 1.5.5 DLLs (built from `sha256`-pinned official sources without `x265`). Missing DLLs now show a clear message instead of crashing.
+- Upgraded `lru` to `0.18.5`, `serde_json` to `1.0.157`, `pin-project-lite` to `0.2.19`, and `serde*` to `1.0.230`.
+- Hardened single-instance IPC: pipe name derived from the real Windows user SID with a user-only SDDL DACL, bounded `PeekNamedPipe` timeout reads on Windows (avoiding `PIPE_NOWAIT` + `ReadFileEx` errors), payload size cap, and `AllowSetForegroundWindow` restricted to the running instance PID.
+- Split Native and Memory libVLC media players and ensured `self.media` is detached/released when `mp_play` fails.
+
+### Fixed
+- Eliminated the UI freeze (~3 s on large folders) when adding files via Open with, drag-and-drop, or the add button by moving playlist scanning and `canonicalize` work to the background worker and showing items immediately with a loading state.
+- Rebuilt `SetWindowRgn` on native window resize even when relative holes do not change.
+- Preserved resume position on failed `reopen()` or immediate `Ended` without progress.
+- Capped file size and dimensions before decoding HEIC/AVIF, SVG, GIF, and APNG; avoided double-decoding plain PNG files named `.apng`.
+- Cached file size once in `play_index()` instead of calling `fs::metadata` every frame.
+- Prevented `seek_by()` from jumping to `0` when media duration is unknown (`0`).
+
 ## [2.0.0] - 2026-12-02
 
 A complete rewrite in Rust (egui + libVLC 3.0.24) that replaces the Python/PySide6 app.
@@ -28,5 +49,6 @@ A complete rewrite in Rust (egui + libVLC 3.0.24) that replaces the Python/PySid
 
 Last Python/PySide6 release. See the [v1.0.1 release](https://github.com/rezamxs/OnyxView/releases/tag/v1.0.1).
 
+[2.1.0]: https://github.com/rezamxs/OnyxView/releases/tag/v2.1.0
 [2.0.0]: https://github.com/rezamxs/OnyxView/releases/tag/v2.0.0
 [1.0.1]: https://github.com/rezamxs/OnyxView/releases/tag/v1.0.1
