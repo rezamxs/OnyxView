@@ -127,5 +127,5 @@ $manifest = Get-ChildItem $Out -Filter "*.dll" | Sort-Object Name | ForEach-Obje
     "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
 }
 $manifest | Set-Content -Encoding utf8 (Join-Path $Out "heif-sha256.txt")
-Write-Host "Built LGPL/BSD HEIF+AVIF DLLs in $Out:"
+Write-Host "Built LGPL/BSD HEIF+AVIF DLLs in ${Out}:"
 $manifest | ForEach-Object { Write-Host "  $_" }

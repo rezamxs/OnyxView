@@ -122,7 +122,7 @@ if ($HeifDir) {
                 $target = Join-Path $Out $dllName
                 if (-not (Test-Path $target)) { throw "missing HEIF DLL: $dllName" }
                 $actual = (Get-FileHash $target -Algorithm SHA256).Hash.ToLower()
-                if ($actual -ne $expected) { throw "HEIF DLL sha256 mismatch for $dllName: $actual != $expected" }
+                if ($actual -ne $expected) { throw "HEIF DLL sha256 mismatch for ${dllName}: $actual != $expected" }
             }
         }
     }
