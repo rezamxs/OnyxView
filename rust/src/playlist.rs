@@ -254,7 +254,7 @@ mod tests {
     /// The Inno Setup installer registers every extension the app plays.
     #[test]
     fn installer_covers_every_extension() {
-        let iss = include_str!("../../installer/onyxview.iss");
+        let iss = include_str!("../installer/onyxview.iss");
         let mut ours: Vec<&str> = [VIDEO_EXTS, AUDIO_EXTS, IMAGE_EXTS, ANIMATED_EXTS].concat();
         ours.sort_unstable();
         for ext in ours {
