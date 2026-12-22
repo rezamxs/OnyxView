@@ -220,7 +220,8 @@ fn read_stream_with_timeout(
     use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_PIPE_NOT_CONNECTED};
     use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 
-    let raw = stream.as_handle().as_raw_handle();
+    let Stream::NamedPipe(np) = stream;
+    let raw = np.as_handle().as_raw_handle();
     let deadline = Instant::now() + timeout;
     let mut out = Vec::new();
     let mut chunk = [0u8; 8192];
