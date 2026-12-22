@@ -56,6 +56,13 @@ impl IRect {
     }
 }
 
+/// True when `SetWindowRgn` must be rebuilt: either the host rectangle changed
+/// size (so the old region would clip newly exposed video) or the hole list
+/// changed in host-relative coordinates.
+pub fn should_update_region(resized: bool, old: &[Hole], new: &[Hole]) -> bool {
+    resized || old != new
+}
+
 /// A part of the host cut out for egui (a panel, menu or tooltip), in the
 /// main window's client pixels, with its corner radius in pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -306,6 +313,7 @@ mod win {
                 })
                 .collect();
             let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+            let resized = frame.w != self.host_at.w || frame.h != self.host_at.h;
             // SAFETY: our own windows, on their thread
             unsafe {
                 if frame != self.host_at {
@@ -332,7 +340,7 @@ mod win {
                     );
                     self.video_at = inner;
                 }
-                if local != self.holes {
+                if super::should_update_region(resized, &self.holes, &local) {
                     self.set_region(&local);
                     self.holes = local;
                 }
@@ -674,5 +682,21 @@ mod tests {
         // fitted: the picture is the frame
         let (d, uv) = crate::aspect::video_geometry(area, 640.0, 480.0, &Default::default(), false);
         assert_eq!(picture_rect(d, uv), d);
+    }
+
+    #[test]
+    fn region_rebuilds_when_host_resizes_even_with_identical_holes() {
+        let hole = Hole {
+            rect: IRect {
+                x: 12,
+                y: 16,
+                w: 140,
+                h: 32,
+            },
+            radius: 14,
+        };
+        assert!(!should_update_region(false, &[hole], &[hole]));
+        assert!(should_update_region(true, &[hole], &[hole]));
+        assert!(should_update_region(false, &[hole], &[]));
     }
 }

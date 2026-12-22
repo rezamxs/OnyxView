@@ -34,7 +34,7 @@ mod playback;
 mod sidebar;
 mod workers;
 
-use workers::{Icons, Loader, Thumbs};
+use workers::{FsJob, FsResult, FsWorker, Icons, Loader, Thumbs};
 
 pub const SPEED_STEPS: [f32; 9] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
 const THUMB_PX: u32 = 48;
@@ -138,7 +138,11 @@ pub struct SmokeTest {
 pub struct OnyxApp {
     prefs: Prefs,
     playlist: Vec<PathBuf>,
+    playlist_keys: HashSet<String>,
+    playlist_seq: u64,
+    playlist_loading: bool,
     index: Option<usize>,
+    current_file_size: Option<u64>,
     failed: HashSet<usize>,
     attempts: AttemptGate,
     advance_at: Option<(f64, u64)>,
@@ -152,6 +156,8 @@ pub struct OnyxApp {
     sized_index: Option<usize>,
     // video / audio
     engine: Option<Result<Engine, String>>,
+    engine_busy: Option<Receiver<Result<Engine, String>>>,
+    pending_media: Option<(u64, PathBuf, Kind, OpenOpts)>,
     media_active: bool,
     /// a frame was shown or time advanced since this file started
     media_progress: bool,
@@ -180,6 +186,7 @@ pub struct OnyxApp {
     /// the frosted picture behind glass panels
     backdrop: theme::Backdrop,
     // workers
+    fs_worker: FsWorker,
     loader: Loader,
     thumbs: Thumbs,
     book: ThumbBook<TextureHandle>,
@@ -236,7 +243,11 @@ impl OnyxApp {
         let mut app = Self {
             prefs,
             playlist: Vec::new(),
+            playlist_keys: HashSet::new(),
+            playlist_seq: 0,
+            playlist_loading: false,
             index: None,
+            current_file_size: None,
             failed: HashSet::new(),
             attempts: AttemptGate::default(),
             advance_at: None,
@@ -248,6 +259,8 @@ impl OnyxApp {
             tall: false,
             sized_index: None,
             engine: None,
+            engine_busy: None,
+            pending_media: None,
             media_active: false,
             media_progress: false,
             video_tex: None,
@@ -266,6 +279,7 @@ impl OnyxApp {
             light_session: false,
             settings_open: false,
             backdrop: theme::Backdrop::default(),
+            fs_worker: FsWorker::new(ctx.clone()),
             loader: Loader::new(ctx.clone()),
             thumbs: Thumbs::new(ctx.clone()),
             book: ThumbBook::new(600),
@@ -653,7 +667,15 @@ impl eframe::App for OnyxApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.stop_media();
+        // Wait for any in-flight engine init/stop so libVLC shuts down cleanly
+        // before the native child window is destroyed.
+        if let Some(rx) = self.engine_busy.take()
+            && let Ok(res) = rx.recv()
+        {
+            self.engine = Some(res);
+        }
+        self.pending_media = None;
+        self.stop_media_sync();
         self.engine = None; // releases libVLC before its window goes away
         self.video_host = None;
     }

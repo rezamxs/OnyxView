@@ -150,7 +150,7 @@ fn files_in_folder(folder: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn resolved_key(p: &Path) -> String {
+pub fn resolved_key(p: &Path) -> String {
     std::fs::canonicalize(p)
         .unwrap_or_else(|_| p.to_path_buf())
         .to_string_lossy()
@@ -249,5 +249,23 @@ mod tests {
         registered.sort_unstable();
         ours.sort_unstable();
         assert_eq!(registered, ours);
+    }
+
+    /// The Inno Setup installer registers every extension the app plays.
+    #[test]
+    fn installer_covers_every_extension() {
+        let iss = include_str!("../../installer/onyxview.iss");
+        let mut ours: Vec<&str> = [VIDEO_EXTS, AUDIO_EXTS, IMAGE_EXTS, ANIMATED_EXTS].concat();
+        ours.sort_unstable();
+        for ext in ours {
+            assert!(
+                iss.contains(&format!("Software\\Classes\\.{ext}\\OpenWithProgids")),
+                "installer missing OpenWithProgids for .{ext}"
+            );
+            assert!(
+                iss.contains(&format!("ValueName: \".{ext}\"")),
+                "installer missing SupportedTypes for .{ext}"
+            );
+        }
     }
 }

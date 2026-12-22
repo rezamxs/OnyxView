@@ -24,7 +24,6 @@ impl OnyxApp {
         if self.info_chip
             && let Some(i) = self.index
         {
-            let path = &self.playlist[i];
             let mut parts = vec![format!("{} / {}", i + 1, self.playlist.len())];
             match &self.view {
                 View::Image { size, .. } | View::Anim { size, .. } => {
@@ -43,8 +42,8 @@ impl OnyxApp {
                 }
                 _ => {}
             }
-            if let Ok(m) = std::fs::metadata(path) {
-                parts.push(logic::format_bytes(m.len() as i64));
+            if let Some(len) = self.current_file_size {
+                parts.push(logic::format_bytes(len as i64));
             }
             let text = digits(lang, &parts.join(" · "));
             egui::Area::new(egui::Id::unique("info"))

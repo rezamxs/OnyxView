@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 use onyxview::{app, ipc, logging, selftest, vlc};
 
 fn main() -> ExitCode {
+    logging::migrate_legacy_data();
     vlc::set_plugin_path(); // before any thread exists
     logging::init();
     // args_os: a path from Explorer need not be valid Unicode (args() panics)
@@ -70,6 +71,7 @@ fn main() -> ExitCode {
             .unwrap_or_default();
         let options = eframe::NativeOptions {
             renderer,
+            persistence_path: Some(logging::persistence_path()),
             viewport: eframe::egui::ViewportBuilder::default()
                 .with_title("OnyxView")
                 .with_inner_size([1100.0, 720.0])

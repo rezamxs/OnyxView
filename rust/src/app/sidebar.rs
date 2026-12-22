@@ -19,6 +19,9 @@ impl OnyxApp {
         let header = vec2(ui.available_width(), ui.spacing().interact_size.y);
         ui.allocate_ui_with_layout(header, row, |ui| {
             ui.label(self.text(self.t("playlist"), 15.0, Color32::WHITE));
+            if self.playlist_loading {
+                ui.spinner();
+            }
             ui.with_layout(rest, |ui| {
                 let close = self
                     .icons

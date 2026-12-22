@@ -2,53 +2,92 @@
 
 use super::*;
 
+/// Whether a playback attempt has produced real progress (frame decoded or
+/// time moved past its start offset). Used after `reopen()` so an immediate
+/// `Ended` without new progress is treated as an error rather than finishing
+/// the file and wiping its resume position.
+pub(super) fn has_new_progress(
+    start_ms: i64,
+    time_ms: i64,
+    len_ms: i64,
+    video_w: usize,
+    displayed: i64,
+) -> bool {
+    if video_w > 0 || displayed > 0 {
+        return true;
+    }
+    if start_ms > 0 {
+        time_ms > start_ms.saturating_add(100)
+    } else {
+        time_ms > 0 || len_ms > 0
+    }
+}
+
+/// Target seek position in ms; `None` when duration is unknown so seeking
+/// never clamps back to 0.
+pub(super) fn seek_target(pos_ms: i64, delta_ms: i64, len_ms: i64) -> Option<i64> {
+    if len_ms <= 0 {
+        return None;
+    }
+    Some(pos_ms.saturating_add(delta_ms).clamp(0, len_ms))
+}
+
 impl OnyxApp {
-    /// Open files/folders as a NEW playlist (Open with, Ctrl+O, folder button).
+    /// Open files/folders as a NEW playlist without blocking the UI thread.
+    /// Supported direct files appear immediately with a loading state while
+    /// `FsWorker` expands folders, sorts naturally and computes canonical keys.
     pub(super) fn open_paths(&mut self, paths: &[PathBuf]) {
-        let skipped = playlist::count_unsupported(paths);
-        let list = playlist::build_playlist(paths);
-        if list.is_empty() {
-            self.toast(self.t("noMedia").to_string());
-            return;
+        let t0 = std::time::Instant::now();
+        self.playlist_seq = self.playlist_seq.wrapping_add(1);
+        let seq = self.playlist_seq;
+        // Show the first direct supported file right away (pure string check, zero syscalls).
+        let immediate: Vec<PathBuf> = paths
+            .iter()
+            .filter(|p| playlist::classify(p) != Kind::Unsupported)
+            .cloned()
+            .collect();
+        self.playlist_loading = true;
+        if !immediate.is_empty() {
+            self.playlist = immediate;
+            self.playlist_keys.clear();
+            self.index = Some(0);
+            self.sidebar_sel = 0;
+            self.failed.clear();
+            self.rebuild_list();
+            self.view = View::Loading;
         }
-        let start = playlist::start_index(paths, &list);
-        self.playlist = list;
-        self.index = None;
-        self.failed.clear();
-        self.rebuild_list();
-        if skipped > 0 {
-            self.toast(
-                self.t("skipped")
-                    .replace("{n}", &digits(self.prefs.lang, &skipped.to_string())),
-            );
-        }
-        self.play_index(start);
+        let _ = self.fs_worker.tx.send(FsJob::BuildPlaylist {
+            seq,
+            paths: paths.to_vec(),
+            replace: true,
+            existing_keys: HashSet::new(),
+        });
+        log::debug!(
+            "open_paths enqueued {} item(s) in {:.2} ms",
+            paths.len(),
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
     }
 
-    /// Drag and drop: append to the current playlist, without duplicates.
+    /// Drag and drop: append supported direct paths immediately (zero syscalls),
+    /// then let `FsWorker` expand folders and deduplicate canonically off-thread.
     pub(super) fn append_paths(&mut self, paths: Vec<PathBuf>) {
-        let skipped = playlist::count_unsupported(&paths);
-        let key = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        let mut existing: HashSet<PathBuf> = self.playlist.iter().map(|p| key(p)).collect();
-        let fresh: Vec<PathBuf> = playlist::build_playlist(&paths)
-            .into_iter()
-            .filter(|p| existing.insert(key(p)))
-            .collect();
-        if fresh.is_empty() {
+        if paths.is_empty() {
             return;
         }
-        let was_empty = self.playlist.is_empty();
-        self.playlist.extend(fresh);
-        self.rebuild_list();
-        if skipped > 0 {
-            self.toast(
-                self.t("skipped")
-                    .replace("{n}", &digits(self.prefs.lang, &skipped.to_string())),
-            );
-        }
-        if was_empty {
-            self.play_index(0);
-        }
+        let t0 = std::time::Instant::now();
+        self.playlist_seq = self.playlist_seq.wrapping_add(1);
+        let seq = self.playlist_seq;
+        let _ = self.fs_worker.tx.send(FsJob::BuildPlaylist {
+            seq,
+            paths,
+            replace: false,
+            existing_keys: self.playlist_keys.clone(),
+        });
+        log::debug!(
+            "append_paths enqueued in {:.2} ms",
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
     }
 
     pub(super) fn rebuild_list(&mut self) {
@@ -65,6 +104,7 @@ impl OnyxApp {
         self.index = Some(idx);
         self.sidebar_sel = idx;
         self.scroll_to_current = true;
+        self.current_file_size = None;
         let seq = self.attempts.begin();
         self.advance_at = None;
         // reset ALL per-file state: a photo must never show the last video's time
@@ -81,13 +121,26 @@ impl OnyxApp {
         if !self.prefs.aspect_remember {
             self.prefs.aspect = Aspect::default();
         }
-        self.stop_media();
+        self.pending_media = None;
+        self.stop_media_async();
         self.backdrop.clear();
         log::debug!("play #{idx}: {}", path.display());
         match playlist::classify(&path) {
-            kind @ (Kind::Video | Kind::Audio) => self.play_media(&path, kind),
+            kind @ (Kind::Video | Kind::Audio) => {
+                self.view = View::Loading;
+                let _ = self.fs_worker.tx.send(FsJob::PrepMedia {
+                    seq,
+                    path,
+                    is_video: kind == Kind::Video,
+                });
+            }
             kind @ (Kind::Image | Kind::Animated) => {
                 self.view = View::Loading;
+                let _ = self.fs_worker.tx.send(FsJob::PrepMedia {
+                    seq,
+                    path: path.clone(),
+                    is_video: false,
+                });
                 let _ = self
                     .loader
                     .tx
@@ -97,33 +150,41 @@ impl OnyxApp {
         }
     }
 
-    pub(super) fn engine(&mut self, ctx: &egui::Context) -> Result<&mut Engine, String> {
-        if self.engine.is_none() {
-            let ctx = ctx.clone();
-            let e = Engine::new(move || ctx.request_repaint());
-            if let Err(err) = &e {
-                log::error!("{err}");
-            }
-            self.engine = Some(e);
+    /// Ensure libVLC is initialized without blocking the UI thread.
+    fn start_engine_init(&mut self, ctx: &egui::Context) {
+        if self.engine.is_some() || self.engine_busy.is_some() {
+            return;
         }
-        match self.engine.as_mut() {
-            Some(Ok(e)) => Ok(e),
-            Some(Err(e)) => Err(e.clone()),
-            None => Err("libVLC unavailable".into()),
-        }
+        let ctx = ctx.clone();
+        let (tx, rx) = channel();
+        std::thread::Builder::new()
+            .name("vlc-init".into())
+            .spawn(move || {
+                let e = Engine::new(move || ctx.request_repaint());
+                if let Err(err) = &e {
+                    log::error!("{err}");
+                }
+                let _ = tx.send(e);
+            })
+            .ok();
+        self.engine_busy = Some(rx);
     }
 
-    pub(super) fn play_media(&mut self, path: &Path, kind: Kind) {
+    /// Start opening a video/audio file using precomputed sidecars/encoding.
+    /// If libVLC is still initializing or stopping the previous file, queues
+    /// it in `pending_media` so the UI thread never blocks.
+    fn start_media_prepared(
+        &mut self,
+        seq: u64,
+        path: PathBuf,
+        kind: Kind,
+        subs: Vec<PathBuf>,
+        sub_encoding: Option<&'static str>,
+    ) {
         let start_ms = self.resume.get(&path.to_string_lossy()).unwrap_or(0);
-        let subs = if kind == Kind::Video {
-            subtitles::sidecars(path)
-        } else {
-            Vec::new()
-        };
-        let sub_encoding = subtitles::encoding_for(&subs);
         self.hw_retried = false;
         self.media_progress = false;
-        self.media_path = Some(path.to_path_buf());
+        self.media_path = Some(path.clone());
         let opts = OpenOpts {
             start_ms,
             subs,
@@ -131,6 +192,16 @@ impl OnyxApp {
             hw: self.prefs.hw_decode && kind == Kind::Video,
             light: kind == Kind::Video && self.light_active(),
         };
+        if self.engine_busy.is_some() {
+            self.pending_media = Some((seq, path, kind, opts));
+            return;
+        }
+        if self.engine.is_none() {
+            self.pending_media = Some((seq, path, kind, opts));
+            let ctx = self.ctx.clone();
+            self.start_engine_init(&ctx);
+            return;
+        }
         if self.open_media(opts, kind) && start_ms > 0 {
             let at = fmt_time(start_ms, start_ms >= 3_600_000, self.prefs.lang);
             self.toast(self.t("resumedAt").replace("{time}", &at));
@@ -160,18 +231,23 @@ impl OnyxApp {
             max_h = max_h.min(lightmode::LIGHT_MAX_SIDE);
         }
         let output = self.output_for(kind);
-        let r = self.engine(&ctx).and_then(|e| {
-            e.set_output(output);
-            e.set_max_size(max_w, max_h);
-            e.play(&path, &opts)?;
-            e.set_volume(vol);
-            e.set_mute(muted);
-            e.set_rate(rate);
-            Ok(())
-        });
+        let r = match self.engine.as_mut() {
+            Some(Ok(e)) => {
+                e.set_output(output);
+                e.set_max_size(max_w, max_h);
+                e.play(&path, &opts).map(|()| {
+                    e.set_volume(vol);
+                    e.set_mute(muted);
+                    e.set_rate(rate);
+                })
+            }
+            Some(Err(err)) => Err(err.clone()),
+            None => Err("libVLC unavailable".into()),
+        };
         self.open = opts;
         self.drops.reset();
         self.perf = Perf::default();
+        self.media_progress = false;
         match r {
             Ok(()) => {
                 self.media_active = true;
@@ -202,7 +278,9 @@ impl OnyxApp {
     }
 
     /// Reopen the current file at the current position with changed options
-    /// (light mode, a subtitle file, the software retry).
+    /// (light mode, a subtitle file, the software retry). Never restores
+    /// `media_progress`: an immediate `Ended` with no new progress is treated
+    /// as an error instead of wiping the saved resume position.
     pub(super) fn reopen(&mut self, change: impl FnOnce(&mut OpenOpts)) {
         let Some(kind) = self.kind() else { return };
         let pos = match &self.engine {
@@ -212,9 +290,7 @@ impl OnyxApp {
         let mut opts = self.open.clone();
         opts.start_ms = pos;
         change(&mut opts);
-        let progress = self.media_progress;
-        self.open_media(opts, kind);
-        self.media_progress = progress;
+        let _ok = self.open_media(opts, kind);
     }
 
     /// Store where the user is in the current file (resume next time).
@@ -226,7 +302,36 @@ impl OnyxApp {
         }
     }
 
-    pub(super) fn stop_media(&mut self) {
+    /// Stop libVLC off the UI thread so switching files never freezes the app.
+    pub(super) fn stop_media_async(&mut self) {
+        self.remember_position();
+        if let Some(Ok(host)) = self.video_host.as_mut() {
+            host.hide();
+        }
+        self.media_active = false;
+        self.video_size = [0, 0];
+        if self.engine_busy.is_some() {
+            return;
+        }
+        if matches!(&self.engine, Some(Ok(_)))
+            && let Some(Ok(mut e)) = self.engine.take()
+        {
+            let ctx = self.ctx.clone();
+            let (tx, rx) = channel();
+            std::thread::Builder::new()
+                .name("vlc-stop".into())
+                .spawn(move || {
+                    e.stop();
+                    let _ = tx.send(Ok(e));
+                    ctx.request_repaint();
+                })
+                .ok();
+            self.engine_busy = Some(rx);
+        }
+    }
+
+    /// Synchronous stop used only on shutdown (`on_exit`).
+    pub(super) fn stop_media_sync(&mut self) {
         self.remember_position();
         if self.media_active
             && let Some(Ok(e)) = self.engine.as_mut()
@@ -251,20 +356,25 @@ impl OnyxApp {
             .unwrap_or_default();
         log::warn!("could not play {name}: {why}");
         self.failed.insert(idx);
-        self.stop_media();
+        self.stop_media_async();
         self.view = View::Error(name.clone());
         if self.failed.len() >= self.playlist.len() {
             self.toast(self.t("allFailed").to_string());
             self.view = View::Welcome;
             return;
         }
-        self.toast(self.t("corrupt").replace("{name}", &name));
+        let msg = if why.contains("HEIC/AVIF not supported") {
+            self.t("heifMissing").to_string()
+        } else {
+            self.t("corrupt").replace("{name}", &name)
+        };
+        self.toast(msg);
         let now = self.ctx.input(|i| i.time);
         self.advance_at = Some((now + FAIL_ADVANCE_S, self.attempts.seq));
     }
 
     pub(super) fn media_ended(&mut self) {
-        self.stop_media();
+        self.stop_media_async();
         if let Some(p) = &self.media_path {
             self.resume.forget(&p.to_string_lossy()); // played to the end
         }
@@ -330,8 +440,9 @@ impl OnyxApp {
     pub(super) fn seek_by(&mut self, ms: i64) {
         if let Some(Ok(e)) = &self.engine
             && self.media_active
+            && let Some(target) = seek_target(e.time(), ms, e.length())
         {
-            e.set_time((e.time() + ms).clamp(0, e.length().max(0)));
+            e.set_time(target);
         }
     }
 
@@ -372,6 +483,107 @@ impl OnyxApp {
                 }
             } else {
                 ctx.request_repaint_after(Duration::from_secs_f64(at - now));
+            }
+        }
+        // background filesystem work (playlist scans, dedup keys, media prep)
+        while let Ok(res) = self.fs_worker.rx.try_recv() {
+            match res {
+                FsResult::Playlist {
+                    seq,
+                    replace,
+                    list,
+                    keys,
+                    start,
+                    skipped,
+                    elapsed_ms,
+                } => {
+                    log::debug!(
+                        "playlist ready (replace={replace}, {} item(s), {elapsed_ms} ms)",
+                        list.len()
+                    );
+                    if replace && seq != self.playlist_seq {
+                        continue; // superseded by a newer open
+                    }
+                    if replace {
+                        self.playlist_loading = false;
+                        if list.is_empty() {
+                            self.playlist.clear();
+                            self.playlist_keys.clear();
+                            self.index = None;
+                            self.view = View::Welcome;
+                            self.toast(self.t("noMedia").to_string());
+                            continue;
+                        }
+                        self.playlist = list;
+                        self.playlist_keys = keys.into_iter().collect();
+                        self.index = None;
+                        self.failed.clear();
+                        self.rebuild_list();
+                        if skipped > 0 {
+                            self.toast(
+                                self.t("skipped")
+                                    .replace("{n}", &digits(self.prefs.lang, &skipped.to_string())),
+                            );
+                        }
+                        self.play_index(start);
+                    } else {
+                        let was_empty = self.playlist.is_empty();
+                        let mut added = false;
+                        for (p, k) in list.into_iter().zip(keys) {
+                            if self.playlist_keys.insert(k) {
+                                self.playlist.push(p);
+                                added = true;
+                            }
+                        }
+                        if skipped > 0 {
+                            self.toast(
+                                self.t("skipped")
+                                    .replace("{n}", &digits(self.prefs.lang, &skipped.to_string())),
+                            );
+                        }
+                        if added {
+                            self.rebuild_list();
+                            if was_empty {
+                                self.play_index(0);
+                            }
+                        }
+                    }
+                }
+                FsResult::MediaPrep {
+                    seq,
+                    path,
+                    subs,
+                    sub_encoding,
+                    file_size,
+                    elapsed_ms,
+                } => {
+                    if !self.attempts.is_current(seq) {
+                        continue;
+                    }
+                    log::debug!("media prep ready ({elapsed_ms} ms, {} sub(s))", subs.len());
+                    self.current_file_size = file_size;
+                    let kind = playlist::classify(&path);
+                    if matches!(kind, Kind::Video | Kind::Audio) {
+                        self.start_media_prepared(seq, path, kind, subs, sub_encoding);
+                    }
+                }
+            }
+        }
+        // async libVLC init / stop finished
+        if let Some(rx) = &self.engine_busy
+            && let Ok(res) = rx.try_recv()
+        {
+            self.engine_busy = None;
+            self.engine = Some(res);
+            if let Some((seq, path, kind, opts)) = self.pending_media.take()
+                && self.attempts.is_current(seq)
+            {
+                let start_ms = opts.start_ms;
+                self.media_path = Some(path);
+                if self.open_media(opts, kind) && start_ms > 0 {
+                    let at = fmt_time(start_ms, start_ms >= 3_600_000, self.prefs.lang);
+                    self.toast(self.t("resumedAt").replace("{time}", &at));
+                }
             }
         }
         // decoded images
@@ -513,7 +725,14 @@ impl OnyxApp {
             }
             e.attach_subs();
             let (state, (sw, sh), stats) = (e.state(), e.source_size(), e.frame_stats());
-            self.media_progress |= self.video_size[0] > 0 || e.time() > 0 || e.length() > 0;
+            let displayed = stats.map_or(0, |s| s.0);
+            self.media_progress |= has_new_progress(
+                self.open.start_ms,
+                e.time(),
+                e.length(),
+                self.video_size[0],
+                displayed,
+            );
             self.video_aspect = if sw > 0 {
                 (sw, sh)
             } else {
@@ -700,5 +919,62 @@ mod tests {
         assert_eq!(next_track(&list, 3).id, 5);
         assert_eq!(next_track(&list, 5).id, -1);
         assert_eq!(next_track(&list, 42).id, -1);
+    }
+
+    #[test]
+    fn seek_target_ignores_unknown_length() {
+        assert_eq!(seek_target(12_000, 5_000, 0), None);
+        assert_eq!(seek_target(12_000, -5_000, -1), None);
+        assert_eq!(seek_target(12_000, 5_000, 60_000), Some(17_000));
+        assert_eq!(seek_target(2_000, -5_000, 60_000), Some(0));
+        assert_eq!(seek_target(58_000, 5_000, 60_000), Some(60_000));
+    }
+
+    #[test]
+    fn reopen_requires_new_progress_before_counting_as_ended() {
+        // Fresh open at 0: length or time > 0 counts.
+        assert!(!has_new_progress(0, 0, 0, 0, 0));
+        assert!(has_new_progress(0, 0, 5000, 0, 0));
+        // Reopen at 30 s: stale length or time == 30 s does NOT count as progress.
+        assert!(!has_new_progress(30_000, 30_000, 120_000, 0, 0));
+        assert!(has_new_progress(30_000, 30_500, 120_000, 0, 0));
+        assert!(has_new_progress(30_000, 30_000, 120_000, 1280, 0));
+        assert!(has_new_progress(30_000, 30_000, 120_000, 0, 1));
+    }
+
+    #[test]
+    fn fs_worker_enqueue_returns_under_100ms_on_large_folder() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let mut paths = Vec::new();
+        for i in 0..500 {
+            let p = dir.path().join(format!("img_{i:04}.png"));
+            std::fs::write(&p, b"x").expect("write");
+            paths.push(p);
+        }
+        let ctx = egui::Context::default();
+        let worker = FsWorker::new(ctx);
+        let t0 = std::time::Instant::now();
+        worker
+            .tx
+            .send(FsJob::BuildPlaylist {
+                seq: 1,
+                paths: vec![paths[0].clone()],
+                replace: true,
+                existing_keys: HashSet::new(),
+            })
+            .expect("send");
+        let enqueue_ms = t0.elapsed().as_millis();
+        assert!(
+            enqueue_ms < 100,
+            "enqueue must be non-blocking (<100 ms), took {enqueue_ms} ms"
+        );
+        match worker
+            .rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("worker result")
+        {
+            FsResult::Playlist { list, .. } => assert_eq!(list.len(), 500),
+            FsResult::MediaPrep { .. } => panic!("unexpected MediaPrep"),
+        }
     }
 }

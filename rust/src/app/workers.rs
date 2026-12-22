@@ -2,6 +2,126 @@
 
 use super::*;
 
+/// Background work that must never run on the UI thread when adding files or
+/// switching media: folder scanning, canonical dedup keys, subtitle discovery
+/// and file metadata lookup.
+pub(super) enum FsJob {
+    BuildPlaylist {
+        seq: u64,
+        paths: Vec<PathBuf>,
+        replace: bool,
+        existing_keys: HashSet<String>,
+    },
+    PrepMedia {
+        seq: u64,
+        path: PathBuf,
+        is_video: bool,
+    },
+}
+
+pub(super) enum FsResult {
+    Playlist {
+        seq: u64,
+        replace: bool,
+        list: Vec<PathBuf>,
+        keys: Vec<String>,
+        start: usize,
+        skipped: usize,
+        elapsed_ms: u128,
+    },
+    MediaPrep {
+        seq: u64,
+        path: PathBuf,
+        subs: Vec<PathBuf>,
+        sub_encoding: Option<&'static str>,
+        file_size: Option<u64>,
+        elapsed_ms: u128,
+    },
+}
+
+pub(super) struct FsWorker {
+    pub(super) tx: Sender<FsJob>,
+    pub(super) rx: Receiver<FsResult>,
+}
+
+impl FsWorker {
+    pub(super) fn new(ctx: egui::Context) -> Self {
+        let (tx, jobs) = channel::<FsJob>();
+        let (done, rx) = channel::<FsResult>();
+        std::thread::Builder::new()
+            .name("fs-worker".into())
+            .spawn(move || {
+                while let Ok(job) = jobs.recv() {
+                    let t0 = std::time::Instant::now();
+                    let res = match job {
+                        FsJob::BuildPlaylist {
+                            seq,
+                            paths,
+                            replace,
+                            existing_keys,
+                        } => {
+                            let skipped = playlist::count_unsupported(&paths);
+                            let built = playlist::build_playlist(&paths);
+                            let (list, keys, start) = if replace {
+                                let start = playlist::start_index(&paths, &built);
+                                let keys = built.iter().map(|p| playlist::resolved_key(p)).collect();
+                                (built, keys, start)
+                            } else {
+                                let mut seen = existing_keys;
+                                let mut list = Vec::new();
+                                let mut keys = Vec::new();
+                                for p in built {
+                                    let k = playlist::resolved_key(&p);
+                                    if seen.insert(k.clone()) {
+                                        list.push(p);
+                                        keys.push(k);
+                                    }
+                                }
+                                (list, keys, 0)
+                            };
+                            FsResult::Playlist {
+                                seq,
+                                replace,
+                                list,
+                                keys,
+                                start,
+                                skipped,
+                                elapsed_ms: t0.elapsed().as_millis(),
+                            }
+                        }
+                        FsJob::PrepMedia {
+                            seq,
+                            path,
+                            is_video,
+                        } => {
+                            let file_size = std::fs::metadata(&path).ok().map(|m| m.len());
+                            let subs = if is_video {
+                                subtitles::sidecars(&path)
+                            } else {
+                                Vec::new()
+                            };
+                            let sub_encoding = subtitles::encoding_for(&subs);
+                            FsResult::MediaPrep {
+                                seq,
+                                path,
+                                subs,
+                                sub_encoding,
+                                file_size,
+                                elapsed_ms: t0.elapsed().as_millis(),
+                            }
+                        }
+                    };
+                    if done.send(res).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
+                }
+            })
+            .ok();
+        Self { tx, rx }
+    }
+}
+
 /// Decodes images on a worker thread; results carry the attempt number so a
 /// late result for a file the user already left is dropped.
 pub(super) struct Loader {
