@@ -232,13 +232,18 @@ unsafe impl Sync for Video {}
 pub struct Engine {
     f: Fns,
     inst: Inst,
-    mp: Inst,
+    /// Separate media players per output path (libVLC 3 recommends against
+    /// toggling `set_hwnd` and `video_set_callbacks` on one player).
+    mp_native: Inst,
+    mp_memory: Inst,
     /// the current media (kept for its statistics), null when stopped
     media: Inst,
     /// subtitle files to attach once playback runs (see attach_subs),
     /// with whether each is the one to show
     pending_subs: Mutex<Vec<(PathBuf, bool)>>,
     output: Output,
+    /// HWND currently attached to `mp_native`, if any
+    native_hwnd: isize,
     /// the forced picture shape ("16:9"), None = the video's own
     aspect: Option<String>,
     video: Arc<Video>,
@@ -278,6 +283,7 @@ impl Engine {
     /// player. `on_frame` is called from a libVLC thread whenever a new frame
     /// is ready (request a repaint).
     pub fn new(on_frame: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
+        let init_t0 = Instant::now();
         let path = lib_path();
         // SAFETY: loading libVLC runs its DLL initialisers, nothing else
         let lib = unsafe { Library::new(&path) }
@@ -366,8 +372,8 @@ impl Engine {
             ));
         }
         // SAFETY: inst is a live instance
-        let mp = unsafe { (f.mp_new)(inst) };
-        if mp.is_null() {
+        let mp_memory = unsafe { (f.mp_new)(inst) };
+        if mp_memory.is_null() {
             // SAFETY: inst is live and released once
             unsafe { (f.release)(inst) };
             return Err(format!(
@@ -388,53 +394,73 @@ impl Engine {
         });
         let opaque = Arc::as_ptr(&video) as *mut c_void;
         // SAFETY: the callbacks only use `opaque`, which `video` keeps alive
-        // until Drop has stopped and released the player.
+        // until Drop has stopped and released the players.
         unsafe {
-            (f.video_set_callbacks)(mp, Some(cb_lock), Some(cb_unlock), Some(cb_display), opaque);
-            (f.video_set_format_callbacks)(mp, Some(cb_format), Some(cb_cleanup));
+            (f.video_set_callbacks)(
+                mp_memory,
+                Some(cb_lock),
+                Some(cb_unlock),
+                Some(cb_display),
+                opaque,
+            );
+            (f.video_set_format_callbacks)(mp_memory, Some(cb_format), Some(cb_cleanup));
             // the app handles mouse and keys; libVLC 3 then creates its
             // native video windows disabled (input falls through to ours)
-            (f.video_set_mouse_input)(mp, 0);
-            (f.video_set_key_input)(mp, 0);
+            (f.video_set_mouse_input)(mp_memory, 0);
+            (f.video_set_key_input)(mp_memory, 0);
         }
+        log::debug!("libVLC Engine::new took {} ms", init_t0.elapsed().as_millis());
         Ok(Self {
             f,
             inst,
-            mp,
+            mp_native: std::ptr::null_mut(),
+            mp_memory,
             media: std::ptr::null_mut(),
             pending_subs: Mutex::new(Vec::new()),
             output: Output::Memory,
+            native_hwnd: 0,
             aspect: None,
             video,
             _lib: lib,
         })
     }
 
-    /// Where the NEXT file's picture goes. Native: libVLC picks its own
-    /// output (Direct3D 11, else Direct3D 9) and draws into `hwnd`; Memory:
-    /// RGBA frames through vmem (the callbacks set in `new`).
+    fn mp(&self) -> Inst {
+        match self.output {
+            Output::Native(_) if !self.mp_native.is_null() => self.mp_native,
+            _ => self.mp_memory,
+        }
+    }
+
+    /// Where the NEXT file's picture goes. Uses separate `libvlc_media_player_t`
+    /// handles for Native (Direct3D HWND) and Memory (`vmem` callbacks).
     pub fn set_output(&mut self, out: Output) {
         if out == self.output {
             return;
         }
-        // SAFETY: live player; set_hwnd resets libVLC's "vout" to automatic,
-        // set_callbacks sets it back to vmem (the opaque pointer is `video`)
-        unsafe {
-            match out {
-                Output::Native(hwnd) => (self.f.mp_set_hwnd)(self.mp, hwnd as *mut c_void),
-                Output::Memory => {
-                    let opaque = Arc::as_ptr(&self.video) as *mut c_void;
-                    (self.f.video_set_callbacks)(
-                        self.mp,
-                        Some(cb_lock),
-                        Some(cb_unlock),
-                        Some(cb_display),
-                        opaque,
-                    );
-                    (self.f.video_set_format_callbacks)(self.mp, Some(cb_format), Some(cb_cleanup));
+        self.stop();
+        if let Output::Native(hwnd) = out {
+            if self.mp_native.is_null() {
+                // SAFETY: live instance; released in Drop
+                let mp = unsafe { (self.f.mp_new)(self.inst) };
+                if mp.is_null() {
+                    log::error!("native media player could not be created: {}", errmsg(&self.f));
+                    return;
                 }
+                // SAFETY: live player; app handles mouse and keyboard input
+                unsafe {
+                    (self.f.video_set_mouse_input)(mp, 0);
+                    (self.f.video_set_key_input)(mp, 0);
+                }
+                self.mp_native = mp;
+            }
+            if self.native_hwnd != hwnd {
+                // SAFETY: live native player; hwnd belongs to our VideoHost
+                unsafe { (self.f.mp_set_hwnd)(self.mp_native, hwnd as *mut c_void) };
+                self.native_hwnd = hwnd;
             }
         }
+        self.aspect = None;
         self.output = out;
     }
 
@@ -453,7 +479,7 @@ impl Engine {
         // SAFETY: live player; NULL = default, else a C string libVLC copies
         unsafe {
             (self.f.video_set_aspect_ratio)(
-                self.mp,
+                self.mp(),
                 c.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
             )
         };
@@ -517,24 +543,32 @@ impl Engine {
             .map(|(i, s)| (s.clone(), i == 0))
             .collect();
         // SAFETY: the player takes its own reference; ours is released in stop()
-        unsafe { (self.f.mp_set_media)(self.mp, media) };
+        let mp = self.mp();
+        unsafe { (self.f.mp_set_media)(mp, media) };
         self.media = media;
         // SAFETY: live player
-        if unsafe { (self.f.mp_play)(self.mp) } != 0 {
-            return Err(format!(
-                "libVLC could not play the file: {}",
-                errmsg(&self.f)
-            ));
+        if unsafe { (self.f.mp_play)(mp) } != 0 {
+            let msg = errmsg(&self.f);
+            // Detach and release failed media immediately instead of holding it.
+            unsafe {
+                (self.f.mp_set_media)(mp, std::ptr::null_mut());
+                (self.f.media_release)(self.media);
+            }
+            self.media = std::ptr::null_mut();
+            self.pending_subs.lock().clear();
+            return Err(format!("libVLC could not play the file: {msg}"));
         }
         Ok(())
     }
 
     /// Stop and drop the media (blocks until libVLC's threads have stopped).
     pub fn stop(&mut self) {
+        let t0 = Instant::now();
         self.stop_player();
         // SAFETY: live player; a null media detaches the current one
+        let mp = self.mp();
         unsafe {
-            (self.f.mp_set_media)(self.mp, std::ptr::null_mut());
+            (self.f.mp_set_media)(mp, std::ptr::null_mut());
             if !self.media.is_null() {
                 (self.f.media_release)(self.media);
             }
@@ -553,6 +587,10 @@ impl Engine {
         ] {
             n.store(0, Ordering::Relaxed);
         }
+        let elapsed = t0.elapsed().as_millis();
+        if elapsed > 20 {
+            log::debug!("libVLC Engine::stop took {elapsed} ms");
+        }
     }
 
     /// libvlc_media_player_stop, which waits for libVLC's threads. With the
@@ -561,7 +599,10 @@ impl Engine {
     /// window (the UI thread) it must keep answering sent messages while it
     /// waits, or both threads wait for each other.
     fn stop_player(&self) {
-        let mp = self.mp as usize;
+        let mp = self.mp() as usize;
+        if mp == 0 {
+            return;
+        }
         let stop = self.f.mp_stop;
         if !matches!(self.output, Output::Native(_)) || !cfg!(windows) {
             // SAFETY: live player
@@ -600,7 +641,7 @@ impl Engine {
 
     pub fn state(&self) -> State {
         // SAFETY: live player
-        match unsafe { (self.f.mp_get_state)(self.mp) } {
+        match unsafe { (self.f.mp_get_state)(self.mp()) } {
             1 => State::Opening,
             2 => State::Buffering,
             3 => State::Playing,
@@ -613,34 +654,34 @@ impl Engine {
     }
     pub fn set_pause(&self, pause: bool) {
         // SAFETY: live player
-        unsafe { (self.f.mp_set_pause)(self.mp, pause as c_int) }
+        unsafe { (self.f.mp_set_pause)(self.mp(), pause as c_int) }
     }
     /// Position in ms (0 when unknown).
     pub fn time(&self) -> i64 {
         // SAFETY: live player
-        unsafe { (self.f.mp_get_time)(self.mp) }.max(0)
+        unsafe { (self.f.mp_get_time)(self.mp()) }.max(0)
     }
     pub fn set_time(&self, ms: i64) {
         // SAFETY: live player
-        unsafe { (self.f.mp_set_time)(self.mp, ms.max(0)) }
+        unsafe { (self.f.mp_set_time)(self.mp(), ms.max(0)) }
     }
     /// Duration in ms (0 when unknown).
     pub fn length(&self) -> i64 {
         // SAFETY: live player
-        unsafe { (self.f.mp_get_length)(self.mp) }.max(0)
+        unsafe { (self.f.mp_get_length)(self.mp()) }.max(0)
     }
     pub fn set_rate(&self, rate: f32) {
         // SAFETY: live player
-        unsafe { (self.f.mp_set_rate)(self.mp, rate) };
+        unsafe { (self.f.mp_set_rate)(self.mp(), rate) };
     }
     /// 0..=100
     pub fn set_volume(&self, v: i32) {
         // SAFETY: live player
-        unsafe { (self.f.audio_set_volume)(self.mp, v.clamp(0, 100)) };
+        unsafe { (self.f.audio_set_volume)(self.mp(), v.clamp(0, 100)) };
     }
     pub fn set_mute(&self, mute: bool) {
         // SAFETY: live player
-        unsafe { (self.f.audio_set_mute)(self.mp, mute as c_int) }
+        unsafe { (self.f.audio_set_mute)(self.mp(), mute as c_int) }
     }
     /// The newest frame since the last call, if any.
     pub fn take_frame(&self) -> Option<Frame> {
@@ -657,15 +698,16 @@ impl Engine {
         if pending.is_empty() || self.state() != State::Playing {
             return;
         }
+        let mp = self.mp();
         // SAFETY: live player
-        if unsafe { (self.f.video_track_count)(self.mp) } <= 0 {
+        if unsafe { (self.f.video_track_count)(mp) } <= 0 {
             return;
         }
         pending.retain(|(sub, show)| {
             let uri = CString::new(crate::subtitles::file_uri(sub)).unwrap_or_default();
             // type 0 = subtitle; the first (best) one is shown
             // SAFETY: live player, valid C string (copied by libVLC)
-            let rc = unsafe { (self.f.mp_add_slave)(self.mp, 0, uri.as_ptr(), *show) };
+            let rc = unsafe { (self.f.mp_add_slave)(mp, 0, uri.as_ptr(), *show) };
             if rc != 0 {
                 log::debug!("subtitle {} not attached yet ({rc})", sub.display());
             }
@@ -695,36 +737,36 @@ impl Engine {
     }
     pub fn audio_tracks(&self) -> Vec<Track> {
         // SAFETY: live player; the list is released by tracks()
-        self.tracks(unsafe { (self.f.audio_tracks)(self.mp) })
+        self.tracks(unsafe { (self.f.audio_tracks)(self.mp()) })
     }
     pub fn audio_track(&self) -> i32 {
         // SAFETY: live player
-        unsafe { (self.f.audio_get_track)(self.mp) }
+        unsafe { (self.f.audio_get_track)(self.mp()) }
     }
     pub fn set_audio_track(&self, id: i32) {
         // SAFETY: live player
-        unsafe { (self.f.audio_set_track)(self.mp, id) };
+        unsafe { (self.f.audio_set_track)(self.mp(), id) };
     }
     pub fn sub_tracks(&self) -> Vec<Track> {
         // SAFETY: live player; the list is released by tracks()
-        self.tracks(unsafe { (self.f.spu_tracks)(self.mp) })
+        self.tracks(unsafe { (self.f.spu_tracks)(self.mp()) })
     }
     pub fn sub_track(&self) -> i32 {
         // SAFETY: live player
-        unsafe { (self.f.spu_get)(self.mp) }
+        unsafe { (self.f.spu_get)(self.mp()) }
     }
     pub fn set_sub_track(&self, id: i32) {
         // SAFETY: live player
-        unsafe { (self.f.spu_set)(self.mp, id) };
+        unsafe { (self.f.spu_set)(self.mp(), id) };
     }
     /// Subtitle delay in ms (+ = later).
     pub fn sub_delay(&self) -> i64 {
         // SAFETY: live player
-        (unsafe { (self.f.spu_get_delay)(self.mp) }) / 1000
+        (unsafe { (self.f.spu_get_delay)(self.mp()) }) / 1000
     }
     pub fn set_sub_delay(&self, ms: i64) {
         // SAFETY: live player
-        unsafe { (self.f.spu_set_delay)(self.mp, ms * 1000) };
+        unsafe { (self.f.spu_set_delay)(self.mp(), ms * 1000) };
     }
     fn tracks(&self, list: *mut TrackDesc) -> Vec<Track> {
         let mut out = Vec::new();
@@ -755,7 +797,7 @@ impl Engine {
     pub fn source_size(&self) -> (u32, u32) {
         let (mut w, mut h) = (0, 0);
         // SAFETY: live player, valid out-pointers
-        if unsafe { (self.f.video_get_size)(self.mp, 0, &mut w, &mut h) } == 0 && w > 0 && h > 0 {
+        if unsafe { (self.f.video_get_size)(self.mp(), 0, &mut w, &mut h) } == 0 && w > 0 && h > 0 {
             return (w, h);
         }
         let d = *self.video.dims.lock();
@@ -767,12 +809,15 @@ impl Drop for Engine {
     fn drop(&mut self) {
         self.stop_player();
         // SAFETY: stop joined libVLC's threads, so no callback runs after
-        // it; then player and instance are released exactly once.
+        // it; then players and instance are released exactly once.
         unsafe {
             if !self.media.is_null() {
                 (self.f.media_release)(self.media);
             }
-            (self.f.mp_release)(self.mp);
+            if !self.mp_native.is_null() {
+                (self.f.mp_release)(self.mp_native);
+            }
+            (self.f.mp_release)(self.mp_memory);
             (self.f.release)(self.inst);
         }
     }
