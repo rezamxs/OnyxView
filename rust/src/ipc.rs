@@ -8,8 +8,9 @@
 //!   (not the spoofable `USERNAME` environment variable).
 //! - The Windows named pipe uses a protected DACL granting access only to the
 //!   current user SID.
-//! - Accepted streams are non-blocking with a short read timeout so a hung
-//!   client cannot block subsequent "Open with" launches.
+//! - Accepted streams use bounded timeout reads (`PeekNamedPipe` on Windows
+//!   instead of `PIPE_NOWAIT` with `ReadFileEx`, non-blocking reads elsewhere)
+//!   so a hung client cannot block subsequent "Open with" launches.
 //! - `AllowSetForegroundWindow` is called with the exact server PID (never
 //!   `ASFW_ANY`).
 
@@ -172,6 +173,7 @@ pub fn decode(buf: &[u8]) -> Vec<PathBuf> {
 
 /// Read until EOF, rejecting payloads larger than `max_bytes` or taking longer
 /// than `timeout`. Works on non-blocking streams (`WouldBlock`).
+#[cfg(any(not(windows), test))]
 fn read_with_timeout(
     reader: &mut impl Read,
     max_bytes: u64,
@@ -202,6 +204,80 @@ fn read_with_timeout(
             Err(e) => return Err(e),
         }
     }
+}
+
+/// Read from an accepted local socket with a byte cap and deadline.
+/// On Windows, `interprocess` uses overlapped `ReadFileEx`, which fails with
+/// `ERROR_NO_DATA` under `PIPE_NOWAIT`; poll `PeekNamedPipe` on a blocking pipe
+/// instead and only call `read` when bytes are already buffered.
+#[cfg(windows)]
+fn read_stream_with_timeout(
+    stream: &mut Stream,
+    max_bytes: u64,
+    timeout: Duration,
+) -> io::Result<Vec<u8>> {
+    use std::os::windows::io::{AsHandle, AsRawHandle};
+    use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, ERROR_PIPE_NOT_CONNECTED};
+    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+
+    let raw = stream.as_handle().as_raw_handle();
+    let deadline = Instant::now() + timeout;
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        let mut avail = 0u32;
+        // SAFETY: `raw` is a live named-pipe handle owned by `stream`
+        let ok = unsafe {
+            PeekNamedPipe(
+                raw,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut avail,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            let err = io::Error::last_os_error();
+            let code = err.raw_os_error().map(|c| c as u32);
+            if matches!(code, Some(ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED)) {
+                return Ok(out);
+            }
+            return Err(err);
+        }
+        if avail == 0 {
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(ErrorKind::TimedOut, "IPC read timed out"));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        }
+        let want = (avail as usize).min(chunk.len());
+        match stream.read(&mut chunk[..want]) {
+            Ok(0) => return Ok(out),
+            Ok(n) => {
+                if (out.len() + n) as u64 > max_bytes {
+                    return Err(io::Error::new(
+                        ErrorKind::InvalidData,
+                        "IPC payload too large",
+                    ));
+                }
+                out.extend_from_slice(&chunk[..n]);
+            }
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == ErrorKind::BrokenPipe => return Ok(out),
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn read_stream_with_timeout(
+    stream: &mut Stream,
+    max_bytes: u64,
+    timeout: Duration,
+) -> io::Result<Vec<u8>> {
+    read_with_timeout(stream, max_bytes, timeout)
 }
 
 /// True when a running instance accepted `paths` (an empty list only raises it).
@@ -237,9 +313,12 @@ fn create_listener(
     n: Name<'static>,
     _sid: Option<&str>,
 ) -> io::Result<interprocess::local_socket::Listener> {
-    let opts = ListenerOptions::new()
-        .name(n)
-        .nonblocking(ListenerNonblockingMode::Stream);
+    let mode = if cfg!(windows) {
+        ListenerNonblockingMode::Neither
+    } else {
+        ListenerNonblockingMode::Stream
+    };
+    let opts = ListenerOptions::new().name(n).nonblocking(mode);
     #[cfg(windows)]
     let opts = {
         use interprocess::os::windows::local_socket::ListenerOptionsExt;
@@ -264,7 +343,7 @@ pub fn listen(tx: Sender<Vec<PathBuf>>, wake: impl Fn() + Send + 'static) -> Opt
         .spawn(move || {
             for conn in listener.incoming() {
                 let Ok(mut conn) = conn else { continue };
-                match read_with_timeout(&mut conn, MAX_IPC_BYTES, READ_TIMEOUT) {
+                match read_stream_with_timeout(&mut conn, MAX_IPC_BYTES, READ_TIMEOUT) {
                     Ok(buf) => {
                         if tx.send(decode(&buf)).is_err() {
                             return; // the window is gone
@@ -343,8 +422,11 @@ mod tests {
         let handle = std::thread::spawn(move || {
             for conn in listener.incoming().take(2) {
                 if let Ok(mut conn) = conn
-                    && let Ok(buf) =
-                        read_with_timeout(&mut conn, MAX_IPC_BYTES, Duration::from_millis(150))
+                    && let Ok(buf) = read_stream_with_timeout(
+                        &mut conn,
+                        MAX_IPC_BYTES,
+                        Duration::from_millis(150),
+                    )
                 {
                     let _ = tx.send(decode(&buf));
                 }
