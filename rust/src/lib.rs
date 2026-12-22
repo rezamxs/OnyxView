@@ -4,6 +4,7 @@
 pub mod app;
 pub mod aspect;
 pub mod bidi;
+pub mod heif;
 pub mod i18n;
 pub mod ipc;
 pub mod lightmode;

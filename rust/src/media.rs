@@ -1,10 +1,11 @@
 //! Still images and GIF/APNG frames, decoded off the UI thread.
 //!
 //! jpg/png/bmp/tiff/ico/webp/gif/apng: the `image` crate (EXIF orientation
-//! applied, as Qt's AutoTransform did). heic/heif/avif: the pure-Rust `heic`
-//! crate (HEVC + AV1 via rav1d), replacing Pillow + pillow-heif. svg: resvg.
+//! applied, as Qt's AutoTransform did). heic/heif/avif: runtime-loaded
+//! `libheif` + `libde265` (LGPL-3.0+) + `dav1d` (BSD-2-Clause), see `heif.rs`.
+//! svg: resvg.
 
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::path::Path;
 use std::time::Duration;
 
@@ -14,6 +15,12 @@ use image::{AnimationDecoder, DynamicImage, ImageDecoder, RgbaImage, imageops::F
 const ANIM_MAX_SIDE: u32 = 1280;
 /// Stop collecting frames past this much memory (the frames decoded so far play).
 const ANIM_MAX_BYTES: usize = 512 << 20;
+/// Hard caps against malformed files / decompression bombs.
+const MAX_HEIF_FILE_BYTES: u64 = 256 << 20;
+const MAX_SVG_FILE_BYTES: u64 = 64 << 20;
+const MAX_ICO_FILE_BYTES: u64 = 64 << 20;
+const MAX_IMAGE_DIM: u32 = 16_384;
+const MAX_IMAGE_PIXELS: u64 = 100_000_000;
 
 pub enum Decoded {
     Still(RgbaImage),
@@ -25,6 +32,35 @@ fn ext(path: &Path) -> String {
     path.extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default()
+}
+
+fn check_dims(w: u32, h: u32, label: &str) -> Result<(), String> {
+    if w == 0 || h == 0 || w > MAX_IMAGE_DIM || h > MAX_IMAGE_DIM {
+        return Err(format!("{label} dimensions out of bounds: {w}x{h}"));
+    }
+    if (w as u64).saturating_mul(h as u64) > MAX_IMAGE_PIXELS {
+        return Err(format!("{label} pixel count exceeds limit: {w}x{h}"));
+    }
+    Ok(())
+}
+
+fn read_capped(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "file exceeds size limit ({} > {max_bytes} bytes)",
+            meta.len()
+        ));
+    }
+    let mut data = Vec::with_capacity(meta.len().min(max_bytes) as usize);
+    file.take(max_bytes + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    if data.len() as u64 > max_bytes {
+        return Err(format!("file exceeds size limit ({max_bytes} bytes)"));
+    }
+    Ok(data)
 }
 
 fn fit(img: RgbaImage, max_side: u32) -> RgbaImage {
@@ -40,15 +76,21 @@ fn fit(img: RgbaImage, max_side: u32) -> RgbaImage {
     image::imageops::resize(&img, nw, nh, FilterType::Triangle)
 }
 
+fn image_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIM);
+    limits.max_image_height = Some(MAX_IMAGE_DIM);
+    // like the Python app's QImageReader.setAllocationLimit(1024): big photos must open
+    limits.max_alloc = Some(1 << 30);
+    limits
+}
+
 fn open_reader(path: &Path) -> Result<image::ImageReader<BufReader<std::fs::File>>, String> {
     let mut r = image::ImageReader::open(path)
         .map_err(|e| e.to_string())?
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
-    // like the Python app's QImageReader.setAllocationLimit(1024): big photos must open
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(1 << 30);
-    r.limits(limits);
+    r.limits(image_limits());
     Ok(r)
 }
 
@@ -56,6 +98,8 @@ fn decode_raster(path: &Path) -> Result<RgbaImage, String> {
     let mut decoder = open_reader(path)?
         .into_decoder()
         .map_err(|e| e.to_string())?;
+    let (w, h) = decoder.dimensions();
+    check_dims(w, h, "image")?;
     let orientation = decoder
         .orientation()
         .unwrap_or(image::metadata::Orientation::NoTransforms);
@@ -65,19 +109,16 @@ fn decode_raster(path: &Path) -> Result<RgbaImage, String> {
 }
 
 fn decode_heif(path: &Path) -> Result<RgbaImage, String> {
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
-    let out = heic::DecoderConfig::new()
-        .decode(&data, heic::PixelLayout::Rgba8)
-        .map_err(|e| e.to_string())?;
-    RgbaImage::from_raw(out.width, out.height, out.data)
-        .ok_or_else(|| "decoder returned a short buffer".into())
+    let data = read_capped(path, MAX_HEIF_FILE_BYTES)?;
+    crate::heif::decode_bytes(&data, MAX_IMAGE_DIM, MAX_IMAGE_PIXELS)
 }
 
 fn decode_svg(path: &Path) -> Result<RgbaImage, String> {
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let data = read_capped(path, MAX_SVG_FILE_BYTES)?;
     let tree = resvg::usvg::Tree::from_data(&data, &resvg::usvg::Options::default())
         .map_err(|e| e.to_string())?;
     let size = tree.size().to_int_size();
+    check_dims(size.width(), size.height(), "SVG")?;
     let mut pixmap =
         resvg::tiny_skia::Pixmap::new(size.width(), size.height()).ok_or("empty SVG")?;
     resvg::render(
@@ -99,7 +140,7 @@ fn decode_svg(path: &Path) -> Result<RgbaImage, String> {
 /// The `image` ICO decoder rejects an embedded PNG that is not RGBA (Pillow and
 /// many tools write RGB): decode the largest embedded PNG directly instead.
 fn ico_png(path: &Path) -> Option<RgbaImage> {
-    let data = std::fs::read(path).ok()?;
+    let data = read_capped(path, MAX_ICO_FILE_BYTES).ok()?;
     let count = u16::from_le_bytes([*data.get(4)?, *data.get(5)?]) as usize;
     (0..count)
         .filter_map(|i| {
@@ -108,11 +149,13 @@ fn ico_png(path: &Path) -> Option<RgbaImage> {
                 u32::from_le_bytes(e[8..12].try_into().ok()?) as usize,
                 u32::from_le_bytes(e[12..16].try_into().ok()?) as usize,
             );
-            image::load_from_memory_with_format(
-                data.get(offset..offset.checked_add(size)?)?,
+            let slice = data.get(offset..offset.checked_add(size)?)?;
+            let mut r = image::ImageReader::with_format(
+                std::io::Cursor::new(slice),
                 image::ImageFormat::Png,
-            )
-            .ok()
+            );
+            r.limits(image_limits());
+            r.decode().ok()
         })
         .max_by_key(|img| img.width() * img.height())
         .map(DynamicImage::into_rgba8)
@@ -128,36 +171,59 @@ fn decode_first(path: &Path) -> Result<RgbaImage, String> {
     }
 }
 
-fn frames_of(path: &Path) -> Result<Vec<image::Frame>, String> {
+fn delay_of(f: &image::Frame) -> Duration {
+    let (n, d) = f.delay().numer_denom_ms();
+    let ms = if d == 0 || n == 0 {
+        100
+    } else {
+        (n / d).clamp(20, 10_000)
+    };
+    Duration::from_millis(ms as u64)
+}
+
+/// Decode animation frames, resizing each frame immediately to `frame_cap`
+/// before accumulating it so peak memory stays bounded. Returns `Ok(None)` when
+/// the file is actually a still image (e.g. a plain PNG named `.apng`).
+fn decode_anim(path: &Path, frame_cap: u32) -> Result<Decoded, String> {
+    let format = open_reader(path)?.format();
     let file = BufReader::new(std::fs::File::open(path).map_err(|e| e.to_string())?);
-    let mut frames = Vec::new();
+    let mut frames: Vec<(RgbaImage, Duration)> = Vec::new();
     let mut bytes = 0usize;
     let mut push = |f: Result<image::Frame, image::ImageError>| -> Result<bool, String> {
         let f = f.map_err(|e| e.to_string())?;
-        bytes += f.buffer().len();
-        frames.push(f);
+        let delay = delay_of(&f);
+        let (w, h) = f.buffer().dimensions();
+        check_dims(w, h, "animation frame")?;
+        let resized = fit(f.into_buffer(), frame_cap);
+        bytes = bytes.saturating_add(resized.as_raw().len());
+        frames.push((resized, delay));
         Ok(bytes < ANIM_MAX_BYTES)
     };
-    let header = {
-        let mut r = open_reader(path)?;
-        r.no_limits();
-        r.format()
-    };
-    match header {
+    match format {
         Some(image::ImageFormat::Gif) => {
-            for f in image::codecs::gif::GifDecoder::new(file)
-                .map_err(|e| e.to_string())?
-                .into_frames()
-            {
+            let mut dec = image::codecs::gif::GifDecoder::new(file).map_err(|e| e.to_string())?;
+            dec.set_limits(image_limits()).map_err(|e| e.to_string())?;
+            let (w, h) = dec.dimensions();
+            check_dims(w, h, "GIF")?;
+            for f in dec.into_frames() {
                 if !push(f)? {
                     break;
                 }
             }
         }
         Some(image::ImageFormat::Png) => {
-            let d = image::codecs::png::PngDecoder::new(file).map_err(|e| e.to_string())?;
+            let mut d = image::codecs::png::PngDecoder::new(file).map_err(|e| e.to_string())?;
+            d.set_limits(image_limits()).map_err(|e| e.to_string())?;
+            let (w, h) = d.dimensions();
+            check_dims(w, h, "PNG")?;
             if !d.is_apng().unwrap_or(false) {
-                return Ok(Vec::new()); // a plain PNG named .apng: shown as a still
+                // Plain PNG named `.apng`: decode directly using this same decoder.
+                let orientation = d
+                    .orientation()
+                    .unwrap_or(image::metadata::Orientation::NoTransforms);
+                let mut img = DynamicImage::from_decoder(d).map_err(|e| e.to_string())?;
+                img.apply_orientation(orientation);
+                return Ok(Decoded::Still(fit(img.into_rgba8(), frame_cap)));
             }
             for f in d.apng().map_err(|e| e.to_string())?.into_frames() {
                 if !push(f)? {
@@ -165,9 +231,16 @@ fn frames_of(path: &Path) -> Result<Vec<image::Frame>, String> {
                 }
             }
         }
-        _ => return Ok(Vec::new()),
+        _ => return Ok(Decoded::Still(fit(decode_first(path)?, frame_cap))),
     }
-    Ok(frames)
+    match frames.len() {
+        0 => Ok(Decoded::Still(fit(decode_first(path)?, frame_cap))),
+        1 => {
+            let (img, _) = frames.pop().expect("len is 1");
+            Ok(Decoded::Still(img))
+        }
+        _ => Ok(Decoded::Anim(frames)),
+    }
 }
 
 /// Decode `path` for the main view; images larger than `max_side` (the GPU's
@@ -176,26 +249,7 @@ fn frames_of(path: &Path) -> Result<Vec<image::Frame>, String> {
 // not tiled; tile it if users zoom into >8K images.
 pub fn decode(path: &Path, animated: bool, max_side: u32) -> Result<Decoded, String> {
     if animated {
-        let frames = frames_of(path)?;
-        if frames.len() > 1 {
-            return Ok(Decoded::Anim(
-                frames
-                    .into_iter()
-                    .map(|f| {
-                        let (n, d) = f.delay().numer_denom_ms();
-                        let ms = if d == 0 || n == 0 {
-                            100
-                        } else {
-                            (n / d).clamp(20, 10_000)
-                        };
-                        (
-                            fit(f.into_buffer(), ANIM_MAX_SIDE.min(max_side)),
-                            Duration::from_millis(ms as u64),
-                        )
-                    })
-                    .collect(),
-            ));
-        }
+        return decode_anim(path, ANIM_MAX_SIDE.min(max_side));
     }
     Ok(Decoded::Still(fit(decode_first(path)?, max_side)))
 }
@@ -213,16 +267,15 @@ mod tests {
 
     #[test]
     fn broken_and_missing_files_are_errors_not_panics() {
-        let dir = std::env::temp_dir().join(format!("onyx-media-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("tmp");
+        let dir = tempfile::tempdir().expect("tmp");
         for name in ["bad.jpg", "bad.gif", "bad.heic", "bad.svg", "bad.png"] {
-            std::fs::write(dir.join(name), b"not an image").expect("write");
+            std::fs::write(dir.path().join(name), b"not an image").expect("write");
             assert!(
-                decode(&dir.join(name), name.ends_with("gif"), 4096).is_err(),
+                decode(&dir.path().join(name), name.ends_with("gif"), 4096).is_err(),
                 "{name}"
             );
         }
-        assert!(decode(&dir.join("missing.png"), false, 4096).is_err());
+        assert!(decode(&dir.path().join("missing.png"), false, 4096).is_err());
         // a real 3-frame GIF animates, with the 100 ms fallback for a 0 delay
         let frame =
             |c: u8| image::Frame::new(RgbaImage::from_pixel(4, 3, image::Rgba([c, 0, 0, 255])));
@@ -230,11 +283,52 @@ mod tests {
         image::codecs::gif::GifEncoder::new(&mut buf)
             .encode_frames([frame(10), frame(90), frame(200)])
             .expect("gif");
-        std::fs::write(dir.join("a.gif"), &buf).expect("write");
-        match decode(&dir.join("a.gif"), true, 4096).expect("gif decodes") {
+        std::fs::write(dir.path().join("a.gif"), &buf).expect("write");
+        match decode(&dir.path().join("a.gif"), true, 4096).expect("gif decodes") {
             Decoded::Anim(f) => assert_eq!((f.len(), f[0].0.dimensions()), (3, (4, 3))),
             Decoded::Still(_) => panic!("expected an animation"),
         }
-        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn svg_huge_dimensions_are_rejected_before_allocation() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let svg = dir.path().join("bomb.svg");
+        std::fs::write(
+            &svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="50000" height="50000"></svg>"#,
+        )
+        .expect("write");
+        let err = match decode(&svg, false, 4096) {
+            Ok(_) => panic!("huge SVG must be rejected"),
+            Err(e) => e,
+        };
+        assert!(err.contains("dimensions out of bounds"), "{err}");
+    }
+
+    #[test]
+    fn plain_png_named_apng_decodes_as_still_and_gif_fits_frames() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let apng = dir.path().join("plain.apng");
+        RgbaImage::from_pixel(8, 6, image::Rgba([1, 2, 3, 255]))
+            .save_with_format(&apng, image::ImageFormat::Png)
+            .expect("save png");
+        match decode(&apng, true, 4096).expect("plain apng decodes") {
+            Decoded::Still(img) => assert_eq!(img.dimensions(), (8, 6)),
+            Decoded::Anim(_) => panic!("expected still image"),
+        }
+        // GIF frame resize uses `max_side` cap immediately.
+        let frame =
+            |c: u8| image::Frame::new(RgbaImage::from_pixel(40, 20, image::Rgba([c, 0, 0, 255])));
+        let mut buf = Vec::new();
+        image::codecs::gif::GifEncoder::new(&mut buf)
+            .encode_frames([frame(10), frame(90)])
+            .expect("gif");
+        let gif = dir.path().join("big.gif");
+        std::fs::write(&gif, &buf).expect("write");
+        match decode(&gif, true, 10).expect("gif decodes") {
+            Decoded::Anim(f) => assert_eq!(f[0].0.dimensions(), (10, 5)),
+            Decoded::Still(_) => panic!("expected anim"),
+        }
     }
 }

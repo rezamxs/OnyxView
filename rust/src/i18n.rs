@@ -166,6 +166,11 @@ pub const RUST_STRINGS: &[(&str, &str, &str)] = &[
     ("more", "More", "بیشتر"),
     ("speed", "Speed", "سرعت"),
     ("volume", "Volume", "بلندی صدا"),
+    (
+        "heifMissing",
+        "HEIC/AVIF not supported (missing libheif / libde265 DLLs)",
+        "پشتیبانی از HEIC/AVIF در دسترس نیست (DLLهای libheif / libde265 یافت نشدند)",
+    ),
 ];
 
 /// The string for `key`; the key itself if it is unknown (never panics).
