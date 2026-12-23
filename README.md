@@ -11,7 +11,15 @@
 
 OnyxView is a minimal media viewer for Windows with a dark, glass-style interface. Select a handful of files in Explorer (or open a whole folder), open them with OnyxView, and walk through all of them in one window. It is written in Rust (egui), plays video and audio through libVLC 3.0.24, and decodes HEIC/AVIF through runtime-loaded libheif + libde265 (LGPL-3.0+) + dav1d (BSD-2-Clause), all included in the installer so nothing else needs to be installed. The project was called UniViewer before it was renamed to OnyxView.
 
-**[Download the latest version (OnyxView-2.0.0-Setup.exe)](https://github.com/rezamxs/OnyxView/releases/latest)** · Windows 10/11 x64 · per-user installer (no admin required)
+**[Download the latest version (OnyxView-2.1.0-Setup.exe)](https://github.com/rezamxs/OnyxView/releases/latest)** · Windows 10/11 x64 · per-user installer (no admin required)
+
+## What's new in 2.1
+
+- **Per-user Windows installer.** `OnyxView-2.1.0-Setup.exe` installs into `%LOCALAPPDATA%\Programs\OnyxView` without admin rights, adds Start menu (and optional desktop) shortcuts, registers **Open with** for all 41 supported formats, upgrades in place, and cleanly removes registrations on uninstall.
+- **No freeze when adding files.** Playlist scanning and path resolution run on the background worker so the UI stays responsive even on large folders.
+- **License-clean HEIC/AVIF.** Replaced the AGPL `heic` crate with runtime-loaded LGPL/BSD `libheif` 1.23.7 + `libde265` 1.1.3 + `dav1d` 1.5.5 DLLs (built from sha256-pinned sources without `x265`). Missing DLLs degrade cleanly with a clear message.
+- **Security and reliability.** Upgraded `lru`, `serde_json`, `serde*`, and `pin-project-lite`; added `cargo audit` and `cargo deny` to CI; hardened single-instance IPC (real user SID, user-only ACL, `PeekNamedPipe` timeout reads, exact-PID foreground hand-off); split Native/Memory libVLC players; fixed window region rebuild on resize, resume preservation on failed reopen, media allocation caps, cached file size, and `seek_by()` on unknown duration.
+- **Automatic data migration.** Existing settings, resume data, and logs move automatically to `%APPDATA%\OnyxView`.
 
 ## What's new in 2.0
 
@@ -22,7 +30,7 @@ Version 2.0 is a complete rewrite in Rust that replaces the Python/PySide6 app.
 - **Subtitles** (external and embedded, including Persian files in Windows-1256) and **audio track** selection.
 - **Resume** where you left off, **media keys**, an automatic **light mode** for slow PCs.
 - **Compatibility setting** *Draw video inside the app* for PCs where the native video output misbehaves.
-- Smaller and faster to start than 1.0.1: one zip with the exe and a trimmed libVLC.
+- Smaller and faster to start than 1.0.1, with a trimmed libVLC.
 
 The earlier Python/PySide6 version is still available as [release v1.0.1](https://github.com/rezamxs/OnyxView/releases/tag/v1.0.1) and in the git history.
 
@@ -99,20 +107,20 @@ You need [Rust](https://rustup.rs) (stable, MSVC toolchain) on Windows, plus `7z
 
 ```powershell
 cd rust
-cargo test                      # unit tests + the recorded parity cases
-cargo build --release
+cargo test --locked             # unit tests + the recorded parity cases
+cargo build --release --locked
 cd ..
-pwsh rust/scripts/package.ps1 -Exe rust/target/release/onyxview.exe -Out dist/OnyxView
+pwsh rust/scripts/package.ps1 -Exe rust/target/release/onyxview.exe -Out dist/OnyxView [-HeifDir build/heif] [-BuildInstaller -InstallerOut dist]
 ```
 
-`package.ps1` downloads VideoLAN's win64 VLC 3.0.24, checks its pinned sha256, and assembles the portable `dist\OnyxView` folder with the trimmed libVLC. CI (`.github/workflows/rust.yml`) also runs format and clippy checks, starts the built exe in a headless self-test that decodes every supported image format and plays a spread of video/audio formats, runs a short GUI smoke test, and reports the build size. Releases are built by CI from a version tag. See [docs/BUILD.md](docs/BUILD.md), [docs/RUST-PORT.md](docs/RUST-PORT.md) and the [changelog](CHANGELOG.md).
+`package.ps1` downloads VideoLAN's win64 VLC 3.0.24, checks its pinned sha256, and assembles `dist\OnyxView` with the trimmed libVLC (plus optional `build/heif` DLLs from `rust/scripts/build_heif.ps1` and the Inno Setup 6 installer `OnyxView-<ver>-Setup.exe` + `.sha256`). CI (`.github/workflows/rust.yml`) also runs `cargo audit`, `cargo deny`, format and clippy checks, starts the built exe in a headless self-test that decodes every supported image format and plays a spread of video/audio formats, runs GUI smoke and 1080p24 playback checks, and builds the installer. Releases are built by CI from a version tag. See [docs/BUILD.md](docs/BUILD.md), [docs/RUST-PORT.md](docs/RUST-PORT.md) and the [changelog](CHANGELOG.md).
 
 <details>
 <summary>Developer environment variables</summary>
 
 | Variable | Effect |
 |---|---|
-| `ONYXVIEW_LOG=debug` | Verbose logging to `%LOCALAPPDATA%\OnyxView\onyxview.log` |
+| `ONYXVIEW_LOG=debug` | Verbose logging to `%APPDATA%\OnyxView\onyxview.log` |
 | `ONYXVIEW_RENDERER=wgpu` | Skip OpenGL and use the wgpu (DirectX 12) renderer |
 | `ONYXVIEW_VLC_ARGS` | Extra libVLC options (CI uses `--aout=adummy`) |
 | `ONYXVIEW_HW=<dxva2\|d3d11va\|any\|none>` | Override the hardware decoder (diagnostics) |
