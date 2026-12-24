@@ -93,6 +93,14 @@ impl OnyxApp {
             }
         }
         let kind = self.kind();
+        // photos/GIFs: single click toggles the bottom bar cleanly
+        if matches!(kind, Some(Kind::Image | Kind::Animated)) && resp.clicked() {
+            if self.controls_hidden {
+                self.show_controls_now(now);
+            } else {
+                self.hide_controls_now(now);
+            }
+        }
         // video: single click = play/pause, double click = fullscreen, wheel = volume
         if kind == Some(Kind::Video) && matches!(self.view, View::Media { .. }) {
             let (down, focused) = ctx.input(|i| (i.pointer.primary_down(), i.focused));
@@ -275,6 +283,7 @@ impl OnyxApp {
                     if ui
                         .button(self.text(self.t("ratioCancel"), 14.0, Color32::WHITE))
                         .clicked()
+                        || ui.input(|i| i.key_pressed(Key::Escape))
                     {
                         self.custom_mode = None;
                     }

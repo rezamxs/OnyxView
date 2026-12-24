@@ -165,15 +165,16 @@ impl OnyxApp {
         let inner_w = if seek { max_w - 20.0 } else { natural };
         let bd = std::mem::take(&mut self.backdrop);
         let fa = self.prefs.lang == Lang::Fa;
+        let native = self.native_video();
         // no fade-in over a native picture: its hole would show black first
-        let fade = !self.native_video();
+        let fade = !native;
         let r = egui::Area::new(egui::Id::unique("bar"))
             .order(egui::Order::Foreground)
             .fade_in(fade)
             .fixed_pos(pos2(area.center().x, area.max.y - 14.0))
             .pivot(Align2::CENTER_BOTTOM)
             .show(ctx, |ui| {
-                bd.glass_panel(ui, 20, 10, |ui| {
+                bd.glass_panel_over(ui, 20, 12, native, |ui| {
                     ui.set_width(inner_w);
                     ui.spacing_mut().item_spacing = vec2(GAP, 6.0);
                     ui.spacing_mut().button_padding = vec2((BTN - ICON) / 2.0, (BTN - ICON) / 2.0);
@@ -256,6 +257,33 @@ impl OnyxApp {
                 let mut v = shown;
                 let w = ui.available_width().max(60.0);
                 let s = theme::slider(ui, &mut v, len.max(1) as f32, w, "Seek");
+                if len > 0
+                    && (s.hovered() || s.dragged())
+                    && let Some(pos_px) = ui.ctx().pointer_hover_pos()
+                {
+                    let frac = ((pos_px.x - s.rect.left()) / s.rect.width()).clamp(0.0, 1.0);
+                    let preview = fmt_time((frac * len as f32) as i64, hours, lang);
+                    let tip_x = pos_px.x.clamp(s.rect.left() + 24.0, s.rect.right() - 24.0);
+                    egui::Area::new(egui::Id::unique("seek_preview"))
+                        .order(egui::Order::Tooltip)
+                        .interactable(false)
+                        .fixed_pos(pos2(tip_x, s.rect.top() - 8.0))
+                        .pivot(Align2::CENTER_BOTTOM)
+                        .show(ui.ctx(), |ui| {
+                            egui::Frame::new()
+                                .fill(Color32::from_rgba_unmultiplied(18, 20, 28, 240))
+                                .stroke(theme::rim())
+                                .corner_radius(8)
+                                .inner_margin(egui::Margin::symmetric(8, 4))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        egui::RichText::new(preview)
+                                            .size(12.5)
+                                            .color(Color32::WHITE),
+                                    );
+                                });
+                        });
+                }
                 if s.dragged() || s.changed() {
                     self.seek_drag = Some(v);
                 }
@@ -363,6 +391,23 @@ impl OnyxApp {
                 let (icon, tip, on) = self.item_look(item);
                 let r = self.icon_button(ui, icon, tip, on);
                 egui::Popup::menu(&r).show(|ui| self.tracks_menu(ui));
+            }
+            Item::Play => {
+                let (icon, tip, on) = self.item_look(item);
+                let clicked = ui
+                    .scope(|ui| {
+                        let w = &mut ui.visuals_mut().widgets;
+                        w.inactive.weak_bg_fill = ACCENT.gamma_multiply(0.24);
+                        w.inactive.bg_stroke = egui::Stroke::new(1.0, ACCENT.gamma_multiply(0.55));
+                        w.hovered.weak_bg_fill = ACCENT.gamma_multiply(0.38);
+                        w.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT.gamma_multiply(0.8));
+                        w.active.weak_bg_fill = ACCENT.gamma_multiply(0.5);
+                        self.icon_button(ui, icon, tip, on).clicked()
+                    })
+                    .inner;
+                if clicked {
+                    self.do_item(ctx, item, now);
+                }
             }
             _ => {
                 let (icon, tip, on) = self.item_look(item);
@@ -569,8 +614,18 @@ impl OnyxApp {
         if pressed(none, Key::F) || pressed(none, Key::F11) {
             self.toggle_fullscreen(ctx);
         }
-        if self.fullscreen && pressed(none, Key::Escape) {
-            self.exit_fullscreen();
+        if pressed(none, Key::Escape) {
+            if self.fullscreen {
+                self.exit_fullscreen();
+            } else if self.custom_mode.is_some() {
+                self.custom_mode = None;
+            } else if self.format_window {
+                self.format_window = false;
+            } else if self.settings_open {
+                self.settings_open = false;
+            } else if !self.controls_hidden && self.index.is_some() {
+                self.hide_controls_now(now);
+            }
         }
         if pressed(Modifiers::COMMAND, Key::O) {
             self.open_files_dialog();

@@ -5,7 +5,8 @@ use super::*;
 impl OnyxApp {
     pub(super) fn overlays(&mut self, ctx: &egui::Context, area: Rect) {
         let lang = self.prefs.lang;
-        let fade = !self.native_video();
+        let native = self.native_video();
+        let fade = !native;
         let bd = &self.backdrop;
         let top = area.min.y + 16.0;
         if let Some((msg, _)) = &self.toast {
@@ -16,7 +17,7 @@ impl OnyxApp {
                 .fixed_pos(pos2(area.center().x, top))
                 .pivot(Align2::CENTER_TOP)
                 .show(ctx, |ui| {
-                    bd.glass_panel(ui, 18, 10, |ui| {
+                    bd.glass_panel_over(ui, 18, 10, native, |ui| {
                         ui.label(job);
                     });
                 });
@@ -51,7 +52,7 @@ impl OnyxApp {
                 .fade_in(fade)
                 .fixed_pos(pos2(area.min.x + 12.0, top))
                 .show(ctx, |ui| {
-                    bd.glass_panel(ui, 14, 8, |ui| {
+                    bd.glass_panel_over(ui, 14, 8, native, |ui| {
                         ui.label(bidi::job(
                             &text,
                             FontId::proportional(13.0),

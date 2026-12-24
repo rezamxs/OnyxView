@@ -148,6 +148,7 @@ struct Fns {
     video_set_mouse_input: unsafe extern "C" fn(Inst, c_uint),
     video_set_key_input: unsafe extern "C" fn(Inst, c_uint),
     video_set_aspect_ratio: unsafe extern "C" fn(Inst, *const c_char),
+    video_set_crop_geometry: unsafe extern "C" fn(Inst, *const c_char),
     media_add_option: unsafe extern "C" fn(Inst, *const c_char),
     mp_add_slave: unsafe extern "C" fn(Inst, c_int, *const c_char, bool) -> c_int,
     video_track_count: unsafe extern "C" fn(Inst) -> c_int,
@@ -246,6 +247,8 @@ pub struct Engine {
     native_hwnd: isize,
     /// the forced picture shape ("16:9"), None = the video's own
     aspect: Option<String>,
+    /// the active crop ratio ("21:9"), None = uncropped (keeps subtitles inside frame)
+    crop: Option<String>,
     video: Arc<Video>,
     _lib: Library, // keeps the function pointers above valid; dropped last
 }
@@ -321,6 +324,7 @@ impl Engine {
             video_set_mouse_input: sym!("libvlc_video_set_mouse_input"),
             video_set_key_input: sym!("libvlc_video_set_key_input"),
             video_set_aspect_ratio: sym!("libvlc_video_set_aspect_ratio"),
+            video_set_crop_geometry: sym!("libvlc_video_set_crop_geometry"),
             media_add_option: sym!("libvlc_media_add_option"),
             mp_add_slave: sym!("libvlc_media_player_add_slave"),
             video_track_count: sym!("libvlc_video_get_track_count"),
@@ -423,6 +427,7 @@ impl Engine {
             output: Output::Memory,
             native_hwnd: 0,
             aspect: None,
+            crop: None,
             video,
             _lib: lib,
         })
@@ -467,6 +472,7 @@ impl Engine {
             }
         }
         self.aspect = None;
+        self.crop = None;
         self.output = out;
     }
 
@@ -492,9 +498,29 @@ impl Engine {
         self.aspect = ratio.map(String::from);
     }
 
+    /// Crop the native video output inside libVLC ("16:9", "21:9"), or None to
+    /// clear. Cropping in libVLC keeps subtitles inside the visible frame instead
+    /// of letting a clipped child window cut them off.
+    pub fn set_crop(&mut self, geometry: Option<&str>) {
+        if self.crop.as_deref() == geometry {
+            return;
+        }
+        let c = geometry.and_then(|g| CString::new(g).ok());
+        // SAFETY: live player; NULL = default, else a C string libVLC copies
+        unsafe {
+            (self.f.video_set_crop_geometry)(
+                self.mp(),
+                c.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
+            )
+        };
+        self.crop = geometry.map(String::from);
+    }
+
     /// Start playing `path` (replaces the current media).
     pub fn play(&mut self, path: &Path, o: &OpenOpts) -> Result<(), String> {
         self.stop();
+        self.aspect = None;
+        self.crop = None;
         let c = CString::new(path.to_string_lossy().as_bytes())
             .map_err(|_| "path contains NUL".to_string())?;
         // SAFETY: live instance, valid C string

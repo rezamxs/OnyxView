@@ -38,10 +38,26 @@ use workers::{FsJob, FsResult, FsWorker, Icons, Loader, Thumbs};
 
 pub const SPEED_STEPS: [f32; 9] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
 const THUMB_PX: u32 = 48;
-const IDLE_HIDE_S: f64 = 3.0;
+const IDLE_HIDE_S: f64 = 1.5;
+const LEAVE_HIDE_S: f64 = 0.45;
+const AUTO_FS_S: f64 = 3.0;
 const FAIL_ADVANCE_S: f64 = 0.7;
 const TOAST_S: f64 = 3.5;
 const OPEN_DEBOUNCE_S: f64 = 0.2;
+
+fn should_hide_controls(
+    auto_hide: bool,
+    has_item: bool,
+    keep_open: bool,
+    now: f64,
+    last_activity: f64,
+    bar_hide_at: Option<f64>,
+) -> bool {
+    if !auto_hide || !has_item || keep_open {
+        return false;
+    }
+    bar_hide_at.is_some_and(|t| now >= t) || now - last_activity >= IDLE_HIDE_S
+}
 
 /// What the user chose and expects back next time (eframe storage).
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -169,6 +185,8 @@ pub struct OnyxApp {
     video_host: Option<Result<VideoHost, String>>,
     /// this frame: where the native picture goes, (frame, whole picture) in points
     video_place: Option<(Rect, Rect)>,
+    /// this frame: libVLC native crop ratio ("21:9"), keeps subtitles inside frame
+    video_crop: Option<String>,
     /// the picture's real shape (frames can come padded, see Engine::source_size)
     video_aspect: (u32, u32),
     speed_idx: usize,
@@ -198,6 +216,9 @@ pub struct OnyxApp {
     toast: Option<(String, f64)>,
     last_activity: f64,
     controls_hidden: bool,
+    bar_hovered: bool,
+    bar_hide_at: Option<f64>,
+    suppress_show_until: f64,
     fullscreen: bool,
     auto_fs: bool,
     info_chip: bool,
@@ -268,6 +289,7 @@ impl OnyxApp {
             main_hwnd: main_hwnd(cc),
             video_host: None,
             video_place: None,
+            video_crop: None,
             video_aspect: (0, 0),
             speed_idx: 3,
             seek_drag: None,
@@ -290,6 +312,9 @@ impl OnyxApp {
             toast: None,
             last_activity: now,
             controls_hidden: false,
+            bar_hovered: false,
+            bar_hide_at: None,
+            suppress_show_until: 0.0,
             fullscreen: false,
             auto_fs: false,
             info_chip: false,
@@ -324,6 +349,20 @@ impl OnyxApp {
         tr(self.prefs.lang, key)
     }
 
+    pub(super) fn hide_controls_now(&mut self, now: f64) {
+        self.controls_hidden = true;
+        self.bar_hovered = false;
+        self.bar_hide_at = Some(now);
+        self.suppress_show_until = now + 0.25;
+    }
+
+    pub(super) fn show_controls_now(&mut self, now: f64) {
+        self.controls_hidden = false;
+        self.bar_hide_at = None;
+        self.last_activity = now;
+        self.suppress_show_until = 0.0;
+    }
+
     /// Text that may be Persian: laid out in visual order.
     pub(super) fn text(&self, s: &str, size: f32, color: Color32) -> WidgetText {
         bidi::job(s, FontId::proportional(size), color).into()
@@ -348,7 +387,7 @@ impl OnyxApp {
         let Some(s) = &self.smoke else { return };
         if now < s.after_s {
             if now > s.after_s - 1.0 {
-                self.last_activity = now; // the bar fully faded in for the screenshot
+                self.show_controls_now(now); // the bar fully faded in for the screenshot
             }
             ctx.request_repaint_after(Duration::from_millis(200));
             return;
@@ -565,17 +604,50 @@ impl eframe::App for OnyxApp {
         self.shortcuts(&ctx, now);
         self.poll(&ctx, now);
 
-        // activity: any pointer movement or key shows the controls again
-        let active = ctx.input(|i| {
-            i.pointer.delta() != Vec2::ZERO || !i.events.is_empty() || i.pointer.any_down()
+        // activity: pointer movement or keys show controls, while leaving the
+        // bottom bar or window hides them quickly without fighting mouse glide
+        let popup_open = egui::Popup::is_any_open(&ctx)
+            || self.format_window
+            || self.custom_mode.is_some()
+            || self.settings_open;
+        let (pointer_moved, non_move_activity, hover_pos) = ctx.input(|i| {
+            let moved = i.pointer.delta() != Vec2::ZERO;
+            let other = i.pointer.any_down()
+                || i.events
+                    .iter()
+                    .any(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerGone));
+            (moved, other, i.pointer.hover_pos())
         });
-        if active {
-            self.last_activity = now;
+        if now >= self.suppress_show_until {
+            if non_move_activity {
+                self.last_activity = now;
+                self.bar_hide_at = None;
+            } else if pointer_moved && (self.controls_hidden || self.bar_hide_at.is_none()) {
+                self.last_activity = now;
+                self.bar_hide_at = None;
+            }
         }
-        let idle = now - self.last_activity >= IDLE_HIDE_S;
-        let hide = self.prefs.auto_hide && self.index.is_some() && idle;
-        if hide
+        if hover_pos.is_none()
             && !self.controls_hidden
+            && self.bar_hide_at.is_none()
+            && !popup_open
+            && self.seek_drag.is_none()
+        {
+            self.bar_hovered = false;
+            self.bar_hide_at = Some(now + LEAVE_HIDE_S);
+        }
+        let keep_open = self.bar_hovered || self.seek_drag.is_some() || popup_open;
+        let hide = should_hide_controls(
+            self.prefs.auto_hide,
+            self.index.is_some(),
+            keep_open,
+            now,
+            self.last_activity,
+            self.bar_hide_at,
+        );
+        let auto_fs_idle = now - self.last_activity >= AUTO_FS_S;
+        if hide
+            && auto_fs_idle
             && self.kind() == Some(Kind::Video)
             && self.is_playing()
             && !self.fullscreen
@@ -596,17 +668,14 @@ impl eframe::App for OnyxApp {
             self.exit_fullscreen(); // pause / end returns to the window
         }
         self.controls_hidden = hide;
-        if self.prefs.auto_hide && self.index.is_some() && !idle {
-            ctx.request_repaint_after(Duration::from_secs_f64(
-                IDLE_HIDE_S - (now - self.last_activity) + 0.05,
-            ));
-        }
 
         if self.prefs.show_sidebar && !self.fullscreen {
             // the sidebar stays on the right in both languages (as in Python)
             egui::Panel::right("sidebar")
                 .resizable(true)
-                .default_size(240.0)
+                .default_size(264.0)
+                .min_width(210.0)
+                .max_width(480.0)
                 .frame(
                     egui::Frame::new()
                         .fill(Color32::from_rgb(8, 8, 11))
@@ -621,13 +690,40 @@ impl eframe::App for OnyxApp {
             .show(ui, |ui| {
                 let area = ui.max_rect();
                 self.media_area(ui, &ctx, now);
-                let hover = ctx.input(|i| i.pointer.hover_pos().unwrap_or(Pos2::ZERO));
                 // the one bar: also on the welcome page (Open / Folder)
-                if !self.controls_hidden && self.control_bar(ui, &ctx, now).contains(hover) {
-                    self.last_activity = now; // never hide the bar under the cursor
+                if !self.controls_hidden {
+                    let bar_rect = self.control_bar(ui, &ctx, now);
+                    let on_bar = hover_pos.is_some_and(|p| bar_rect.expand(6.0).contains(p));
+                    if on_bar || self.seek_drag.is_some() || popup_open {
+                        self.bar_hovered = true;
+                        self.bar_hide_at = None;
+                        self.last_activity = now;
+                    } else if self.bar_hovered {
+                        self.bar_hovered = false;
+                        self.bar_hide_at = Some(now + LEAVE_HIDE_S);
+                    }
+                } else {
+                    self.bar_hovered = false;
                 }
                 self.overlays(&ctx, area);
             });
+        if self.prefs.auto_hide && self.index.is_some() {
+            let mut next_wake: Option<f64> = None;
+            if !self.controls_hidden && !self.bar_hovered && !popup_open {
+                let idle_at = self.last_activity + IDLE_HIDE_S;
+                let target = self.bar_hide_at.map_or(idle_at, |t| t.min(idle_at));
+                next_wake = Some((target - now).max(0.02));
+            } else if !self.fullscreen
+                && self.kind() == Some(Kind::Video)
+                && self.is_playing()
+                && !auto_fs_idle
+            {
+                next_wake = Some((self.last_activity + AUTO_FS_S - now).max(0.02));
+            }
+            if let Some(wait) = next_wake {
+                ctx.request_repaint_after(Duration::from_secs_f64(wait + 0.03));
+            }
+        }
         if self.format_window && self.kind() == Some(Kind::Video) {
             let mut open = true;
             egui::Window::new("format")
@@ -678,5 +774,25 @@ impl eframe::App for OnyxApp {
         self.stop_media_sync();
         self.engine = None; // releases libVLC before its window goes away
         self.video_host = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn controls_hide_quickly_on_leave_and_never_under_cursor() {
+        assert!(!should_hide_controls(true, true, false, 1.0, 0.5, None));
+        assert!(should_hide_controls(true, true, false, 1.0 + IDLE_HIDE_S, 1.0, None));
+        // Leaving the bar schedules a fast hide (0.45 s)
+        let leave_at = Some(1.0 + LEAVE_HIDE_S);
+        assert!(!should_hide_controls(true, true, false, 1.2, 1.0, leave_at));
+        assert!(should_hide_controls(true, true, false, 1.5, 1.0, leave_at));
+        // Hovering the bar or holding a popup open keeps it visible
+        assert!(!should_hide_controls(true, true, true, 9.9, 1.0, Some(1.0)));
+        // Welcome page (no item) or auto_hide disabled stays visible
+        assert!(!should_hide_controls(false, true, false, 9.9, 1.0, Some(1.0)));
+        assert!(!should_hide_controls(true, false, false, 9.9, 1.0, Some(1.0)));
     }
 }

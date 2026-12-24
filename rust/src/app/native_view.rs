@@ -15,6 +15,30 @@ fn known_radius(id: egui::Id) -> Option<u8> {
         .map(|(_, r)| r)
 }
 
+fn gcd_u32(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a.max(1)
+}
+
+/// Crop geometry string ("W:H") for libVLC's native output when Fill or Crop
+/// cuts the picture, so libVLC crops internally and keeps subtitles inside the
+/// visible frame instead of letting an oversized child HWND clip them off.
+fn native_crop_ratio(frame: Rect, uv: aspect::Rect4, aspect: &Aspect) -> Option<String> {
+    let cropped = uv.0 > 0.002 || uv.1 > 0.002 || uv.2 < 0.998 || uv.3 < 0.998;
+    if !cropped {
+        return None;
+    }
+    if matches!(aspect.mode.as_str(), "crop" | "canvas") && aspect.active() {
+        return Some(format!("{}:{}", aspect.w, aspect.h));
+    }
+    let w = frame.width().round().max(1.0) as u32;
+    let h = frame.height().round().max(1.0) as u32;
+    let g = gcd_u32(w, h);
+    Some(format!("{}:{}", w / g, h / g))
+}
+
 impl OnyxApp {
     /// Video through libVLC's own output (the default), unless the
     /// compatibility setting or `ONYXVIEW_VIDEO_OUT=vmem` asks for frames
@@ -53,11 +77,12 @@ impl OnyxApp {
     }
 
     /// Where the native picture goes inside `area` (points), from the same
-    /// rules as the in-app drawing (`aspect::video_geometry`): the frame it
-    /// may cover and the whole picture (larger when Fill/Crop cut it).
+    /// rules as the in-app drawing (`aspect::video_geometry`). When Fill/Crop
+    /// cuts the picture, libVLC crops internally (`set_crop`) while the video
+    /// child window stays fitted to `frame` so subtitles are never clipped off.
     pub(super) fn place_native(&mut self, area: Rect) {
         let (vw, vh) = self.video_aspect;
-        let (frame, picture) = if vw > 0 && vh > 0 {
+        let (frame, crop) = if vw > 0 && vh > 0 {
             let (d, uv) = aspect::video_geometry(
                 (area.min.x, area.min.y, area.width(), area.height()),
                 vw as f32,
@@ -65,14 +90,14 @@ impl OnyxApp {
                 &self.prefs.aspect,
                 self.prefs.video_fill,
             );
-            let p = native::picture_rect(d, uv);
-            let r =
-                |(x, y, w, h): (f32, f32, f32, f32)| Rect::from_min_size(pos2(x, y), vec2(w, h));
-            (r(d), r(p))
+            let f = Rect::from_min_size(pos2(d.0, d.1), vec2(d.2, d.3));
+            let crop = native_crop_ratio(f, uv, &self.prefs.aspect);
+            (f, crop)
         } else {
-            (area, area) // size not known yet: libVLC letterboxes itself
+            (area, None) // size not known yet: libVLC letterboxes itself
         };
-        self.video_place = Some((frame, picture));
+        self.video_crop = crop;
+        self.video_place = Some((frame, frame));
     }
 
     /// Every egui layer above the page that is drawn this frame, as holes
@@ -123,9 +148,11 @@ impl OnyxApp {
         let stretch = (self.prefs.aspect.mode == "stretch" && self.prefs.aspect.active())
             .then(|| format!("{}:{}", self.prefs.aspect.w, self.prefs.aspect.h));
         if place.is_some()
+            && self.video_aspect.0 > 0
             && let Some(Ok(e)) = self.engine.as_mut()
         {
             e.set_aspect(stretch.as_deref());
+            e.set_crop(self.video_crop.as_deref());
         }
         let Some(Ok(host)) = self.video_host.as_mut() else {
             return;
@@ -180,5 +207,33 @@ impl OnyxApp {
             "file": path.file_name().map(|f| f.to_string_lossy().into_owned()),
             "picture": stats,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_crop_ratio_preserves_subtitles_in_frame() {
+        let frame = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 640.0));
+        let full = (0.0, 0.0, 1.0, 1.0);
+        assert_eq!(native_crop_ratio(frame, full, &Aspect::default()), None);
+        // Sub-pixel rounding difference does not trigger needless crop calls
+        assert_eq!(
+            native_crop_ratio(frame, (0.0, 0.001, 1.0, 0.999), &Aspect::default()),
+            None
+        );
+        // Explicit crop preset forwards exact W:H
+        let crop_21_9 = Aspect::new("crop", 21, 9);
+        assert_eq!(
+            native_crop_ratio(frame, (0.0, 0.12, 1.0, 0.88), &crop_21_9).as_deref(),
+            Some("21:9")
+        );
+        // Auto + Fill reduces visible frame dimensions via GCD
+        assert_eq!(
+            native_crop_ratio(frame, (0.0, 0.1, 1.0, 0.9), &Aspect::default()).as_deref(),
+            Some("2:1")
+        );
     }
 }

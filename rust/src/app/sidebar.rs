@@ -31,7 +31,16 @@ impl OnyxApp {
         };
         let header = vec2(ui.available_width(), ui.spacing().interact_size.y);
         ui.allocate_ui_with_layout(header, row, |ui| {
-            ui.label(self.text(self.t("playlist"), 15.0, Color32::WHITE));
+            let heading = if self.playlist.is_empty() {
+                self.t("playlist").to_string()
+            } else {
+                format!(
+                    "{} · {}",
+                    self.t("playlist"),
+                    digits(self.prefs.lang, &self.playlist.len().to_string())
+                )
+            };
+            ui.label(self.text(&heading, 15.0, Color32::WHITE));
             if self.playlist_loading {
                 ui.spinner();
             }
@@ -87,14 +96,21 @@ impl OnyxApp {
                 let (rect, r) =
                     ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
                 let fill = if current {
-                    ACCENT.gamma_multiply(0.30)
+                    ACCENT.gamma_multiply(0.24)
                 } else if selected || r.hovered() {
-                    Color32::from_white_alpha(14)
+                    Color32::from_white_alpha(16)
                 } else {
                     Color32::TRANSPARENT
                 };
-                ui.painter().rect_filled(rect, 6.0, fill);
-                let thumb_rect = Rect::from_min_size(rect.min + vec2(4.0, 3.0), vec2(48.0, 48.0));
+                ui.painter().rect_filled(rect, 8.0, fill);
+                if current {
+                    let pill = Rect::from_min_size(
+                        pos2(rect.min.x + 2.0, rect.min.y + 10.0),
+                        vec2(3.0, row_h - 20.0),
+                    );
+                    ui.painter().rect_filled(pill, 1.5, ACCENT);
+                }
+                let thumb_rect = Rect::from_min_size(rect.min + vec2(8.0, 3.0), vec2(48.0, 48.0));
                 let kind = playlist::classify(&path);
                 if let Some(tex) = self.book.get(&key) {
                     let s = tex.size_vec2();

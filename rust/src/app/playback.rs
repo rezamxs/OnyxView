@@ -420,8 +420,12 @@ impl OnyxApp {
                     }
                     let playing = e.state() == vlc::State::Playing;
                     e.set_pause(playing);
-                    if playing && self.auto_fs {
-                        self.exit_fullscreen();
+                    if playing {
+                        if self.auto_fs {
+                            self.exit_fullscreen();
+                        }
+                    } else {
+                        self.hide_controls_now(now);
                     }
                 }
             }

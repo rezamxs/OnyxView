@@ -91,7 +91,7 @@ pub fn quiet_buttons(ui: &mut Ui) {
 /// thumb in the accent colour, a white thumb that grows under the pointer.
 /// `changed()` while pressed or dragged, `drag_stopped()` on release.
 pub fn slider(ui: &mut Ui, value: &mut f32, max: f32, width: f32, name: &str) -> Response {
-    let (rect, mut resp) = ui.allocate_exact_size(vec2(width, 20.0), Sense::click_and_drag());
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(width, 22.0), Sense::click_and_drag());
     if let Some(p) = resp.interact_pointer_pos() {
         let v = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0) * max;
         if v != *value {
@@ -104,22 +104,26 @@ pub fn slider(ui: &mut Ui, value: &mut f32, max: f32, width: f32, name: &str) ->
     } else {
         0.0
     };
-    let rail = Rect::from_center_size(rect.center(), vec2(rect.width(), 4.0));
-    let x = rail.left() + t * rail.width();
     let hot = resp.hovered() || resp.dragged() || resp.is_pointer_button_down_on();
+    let rail_h = if hot { 6.0 } else { 4.0 };
+    let rail = Rect::from_center_size(rect.center(), vec2(rect.width(), rail_h));
+    let x = rail.left() + t * rail.width();
     let p = ui.painter();
     p.rect_filled(
         rail,
-        2.0,
-        Color32::from_white_alpha(if hot { 56 } else { 40 }),
+        rail_h / 2.0,
+        Color32::from_white_alpha(if hot { 64 } else { 42 }),
     );
     p.rect_filled(
         Rect::from_min_max(rail.min, pos2(x, rail.max.y)),
-        2.0,
+        rail_h / 2.0,
         ACCENT,
     );
-    let r = if hot { 7.0 } else { 5.0 };
+    let r = if hot { 7.5 } else { 5.0 };
     let c = pos2(x, rect.center().y);
+    if hot {
+        p.circle_filled(c, r + 3.5, ACCENT.gamma_multiply(0.32));
+    }
     p.circle_filled(c + vec2(0.0, 1.0), r + 1.5, Color32::from_black_alpha(70));
     p.circle_filled(c, r, Color32::WHITE);
     resp.widget_info(|| egui::WidgetInfo::slider(true, *value as f64, name));
@@ -296,9 +300,31 @@ impl Backdrop {
         margin: i8,
         content: impl FnOnce(&mut egui::Ui) -> R,
     ) -> egui::InnerResponse<R> {
+        self.glass_panel_over(ui, radius, margin, false, content)
+    }
+
+    /// Like `glass_panel`, using a richer elevated dark-slate surface when
+    /// `solid_fallback` is true (native video mode, where no frosted backdrop
+    /// exists behind the panel).
+    pub fn glass_panel_over<R>(
+        &self,
+        ui: &mut egui::Ui,
+        radius: u8,
+        margin: i8,
+        solid_fallback: bool,
+        content: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> egui::InnerResponse<R> {
         let slot = ui.painter().add(egui::Shape::Noop);
-        let r = glass(radius, margin).show(ui, content);
-        if let Some(shape) = self.shape_behind(r.response.rect, radius) {
+        let mut frame = glass(radius, margin);
+        if solid_fallback {
+            frame = frame
+                .fill(Color32::from_rgba_unmultiplied(24, 27, 36, 236))
+                .stroke(Stroke::new(1.0, Color32::from_white_alpha(48)));
+        }
+        let r = frame.show(ui, content);
+        if !solid_fallback
+            && let Some(shape) = self.shape_behind(r.response.rect, radius)
+        {
             ui.painter().set(slot, shape);
         }
         r
