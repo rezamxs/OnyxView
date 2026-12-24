@@ -618,14 +618,12 @@ impl eframe::App for OnyxApp {
                     .any(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerGone));
             (moved, other, i.pointer.hover_pos())
         });
-        if now >= self.suppress_show_until {
-            if non_move_activity {
-                self.last_activity = now;
-                self.bar_hide_at = None;
-            } else if pointer_moved && (self.controls_hidden || self.bar_hide_at.is_none()) {
-                self.last_activity = now;
-                self.bar_hide_at = None;
-            }
+        if now >= self.suppress_show_until
+            && (non_move_activity
+                || (pointer_moved && (self.controls_hidden || self.bar_hide_at.is_none())))
+        {
+            self.last_activity = now;
+            self.bar_hide_at = None;
         }
         if hover_pos.is_none()
             && !self.controls_hidden
