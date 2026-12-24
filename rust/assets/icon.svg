@@ -1,38 +1,50 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#2A2F48"/>
-      <stop offset="0.55" stop-color="#151827"/>
-      <stop offset="1" stop-color="#090A12"/>
+    <linearGradient id="bg" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#1E2436"/>
+      <stop offset="0.55" stop-color="#111522"/>
+      <stop offset="1" stop-color="#080A11"/>
     </linearGradient>
-    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/>
+    <radialGradient id="topLight" cx="0.28" cy="0.14" r="0.72">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/>
       <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-    </linearGradient>
-    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.45"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.08"/>
-    </linearGradient>
-    <linearGradient id="gem" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#7DF3FF"/>
-      <stop offset="0.5" stop-color="#38BDF8"/>
-      <stop offset="1" stop-color="#7C5CFF"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0" stop-color="#38BDF8" stop-opacity="0.55"/>
-      <stop offset="1" stop-color="#38BDF8" stop-opacity="0"/>
     </radialGradient>
+    <radialGradient id="aura" cx="0.52" cy="0.5" r="0.46">
+      <stop offset="0" stop-color="#38BDF8" stop-opacity="0.34"/>
+      <stop offset="0.58" stop-color="#6366F1" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#6366F1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="0.5" stop-color="#38BDF8" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.06"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#7DD3FC" stop-opacity="0.55"/>
+      <stop offset="0.55" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#818CF8" stop-opacity="0.45"/>
+    </linearGradient>
+    <radialGradient id="lens" cx="0.42" cy="0.32" r="0.75">
+      <stop offset="0" stop-color="#1A2338"/>
+      <stop offset="0.7" stop-color="#0E1320"/>
+      <stop offset="1" stop-color="#090C15"/>
+    </radialGradient>
+    <linearGradient id="play" x1="0.1" y1="0" x2="0.95" y2="1">
+      <stop offset="0" stop-color="#BAE6FD"/>
+      <stop offset="0.45" stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#6366F1"/>
+    </linearGradient>
   </defs>
-  <!-- onyx tile -->
-  <rect x="12" y="12" width="232" height="232" rx="60" fill="url(#tile)"/>
-  <circle cx="134" cy="132" r="96" fill="url(#glow)"/>
-  <!-- glass gloss on the upper half -->
-  <path d="M12 72 A60 60 0 0 1 72 12 H184 A60 60 0 0 1 244 72 V104 C190 132 66 132 12 104 Z" fill="url(#gloss)"/>
-  <rect x="13.5" y="13.5" width="229" height="229" rx="58.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
-  <!-- faceted play gem (rounded triangle, optical centre shifted right) -->
-  <path d="M96 70 Q96 58 107 64 L192 118 Q202 128 192 138 L107 192 Q96 198 96 186 Z" fill="url(#gem)"/>
-  <!-- facets: light top, dark bottom, from the gem's centre -->
-  <path d="M96 70 Q96 58 107 64 L192 118 Q197 123 197 128 L126 128 Z" fill="#FFFFFF" fill-opacity="0.28"/>
-  <path d="M126 128 L197 128 Q197 133 192 138 L107 192 Q96 198 96 186 Z" fill="#1B1240" fill-opacity="0.22"/>
-  <path d="M96 70 L126 128 L96 186" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Obsidian squircle tile -->
+  <rect x="14" y="14" width="228" height="228" rx="56" fill="url(#bg)"/>
+  <rect x="14" y="14" width="228" height="228" rx="56" fill="url(#topLight)"/>
+  <circle cx="128" cy="128" r="102" fill="url(#aura)"/>
+  <rect x="15" y="15" width="226" height="226" rx="55" fill="none" stroke="url(#rim)" stroke-width="2"/>
+  <!-- Onyx optical aperture ring -->
+  <circle cx="128" cy="128" r="80" fill="none" stroke="url(#ring)" stroke-width="2.5"/>
+  <circle cx="128" cy="128" r="68" fill="url(#lens)" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1.5"/>
+  <path d="M 79 96 A 58 58 0 0 1 154 76" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- Sculpted luminous play mark (optically centered) -->
+  <path d="M 106 96 C 106 88.5 114.2 84 120.8 88 L 166.2 119.8 C 172.4 123.8 172.4 132.2 166.2 136.2 L 120.8 168 C 114.2 172 106 167.5 106 160 Z" fill="#38BDF8" fill-opacity="0.22" transform="translate(0 3) scale(1.03)" transform-origin="132 128"/>
+  <path d="M 106 96 C 106 88.5 114.2 84 120.8 88 L 166.2 119.8 C 172.4 123.8 172.4 132.2 166.2 136.2 L 120.8 168 C 114.2 172 106 167.5 106 160 Z" fill="url(#play)" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="1.25" stroke-linejoin="round"/>
 </svg>
