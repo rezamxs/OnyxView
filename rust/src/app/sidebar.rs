@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// Build a playlist row label job that wraps onto up to two lines and
+/// truncates cleanly with an ellipsis instead of clipping mid-character.
+fn sidebar_label_job(name: &str, color: Color32, max_width: f32) -> egui::text::LayoutJob {
+    let mut job = bidi::job(name, FontId::proportional(13.0), color);
+    job.wrap = egui::text::TextWrapping {
+        max_width: max_width.max(1.0),
+        max_rows: 2,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    job
+}
+
 impl OnyxApp {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
         // the header reads right to left in Persian: title right, close left
@@ -109,17 +122,20 @@ impl OnyxApp {
                 }
                 // file names exactly as on disk (never digit-converted)
                 let name = playlist_name(&path);
-                let galley = ui.painter().layout_job(bidi::job(
+                let text_right = (rect.max.x - 8.0).max(thumb_rect.max.x + 8.0);
+                let text_rect = Rect::from_min_max(
+                    pos2(thumb_rect.max.x + 8.0, rect.min.y),
+                    pos2(text_right, rect.max.y),
+                );
+                let galley = ui.painter().layout_job(sidebar_label_job(
                     &name,
-                    FontId::proportional(13.0),
                     if current {
                         Color32::WHITE
                     } else {
                         Color32::from_gray(200)
                     },
+                    text_rect.width(),
                 ));
-                let text_rect =
-                    Rect::from_min_max(pos2(thumb_rect.max.x + 8.0, rect.min.y), rect.max);
                 ui.painter().with_clip_rect(text_rect).galley(
                     pos2(text_rect.min.x, rect.center().y - galley.size().y / 2.0),
                     galley,
@@ -128,6 +144,7 @@ impl OnyxApp {
                 r.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::Role::ListItem, true, name.clone())
                 });
+                let r = r.on_hover_text(self.text(&name, 13.0, Color32::WHITE));
                 if r.clicked() {
                     clicked = Some(i);
                 }
@@ -160,5 +177,24 @@ impl OnyxApp {
             self.sidebar_sel = i;
             self.play_index(i);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_label_wraps_two_rows_with_ellipsis() {
+        let job = sidebar_label_job(
+            "The.Pitt.S02E02.720p.WEB.DL.Duble.MyMoviz_2.mp4",
+            Color32::WHITE,
+            150.0,
+        );
+        assert_eq!(job.wrap.max_rows, 2);
+        assert!(job.wrap.break_anywhere);
+        assert_eq!(job.wrap.overflow_character, Some('…'));
+        assert_eq!(job.wrap.max_width, 150.0);
+        assert_eq!(sidebar_label_job("a.mp4", Color32::WHITE, 0.0).wrap.max_width, 1.0);
     }
 }
