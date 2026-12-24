@@ -13,7 +13,7 @@ OnyxView is a minimal media viewer for Windows with a dark, glass-style interfac
 
 **[Download the latest version (OnyxView-2.1.1-Setup.exe)](https://github.com/rezamxs/OnyxView/releases/latest)** · Windows 10/11 x64 · per-user installer (no admin required)
 
-![OnyxView showing a photo with the Persian playlist open and a video with playback controls](docs/images/photo-and-video.gif)
+![OnyxView showing a photo with the mixed-media playlist open and a video with glass playback controls](docs/images/photo-and-video.gif)
 
 *Two screenshots from the Windows test run show the photo playlist and video controls.*
 
