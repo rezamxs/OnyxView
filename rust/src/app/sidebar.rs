@@ -195,6 +195,11 @@ mod tests {
         assert!(job.wrap.break_anywhere);
         assert_eq!(job.wrap.overflow_character, Some('…'));
         assert_eq!(job.wrap.max_width, 150.0);
-        assert_eq!(sidebar_label_job("a.mp4", Color32::WHITE, 0.0).wrap.max_width, 1.0);
+        assert_eq!(
+            sidebar_label_job("a.mp4", Color32::WHITE, 0.0)
+                .wrap
+                .max_width,
+            1.0
+        );
     }
 }
