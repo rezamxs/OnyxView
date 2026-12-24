@@ -322,9 +322,7 @@ impl Backdrop {
                 .stroke(Stroke::new(1.0, Color32::from_white_alpha(48)));
         }
         let r = frame.show(ui, content);
-        if !solid_fallback
-            && let Some(shape) = self.shape_behind(r.response.rect, radius)
-        {
+        if !solid_fallback && let Some(shape) = self.shape_behind(r.response.rect, radius) {
             ui.painter().set(slot, shape);
         }
         r

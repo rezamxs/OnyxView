@@ -784,7 +784,14 @@ mod tests {
     #[test]
     fn controls_hide_quickly_on_leave_and_never_under_cursor() {
         assert!(!should_hide_controls(true, true, false, 1.0, 0.5, None));
-        assert!(should_hide_controls(true, true, false, 1.0 + IDLE_HIDE_S, 1.0, None));
+        assert!(should_hide_controls(
+            true,
+            true,
+            false,
+            1.0 + IDLE_HIDE_S,
+            1.0,
+            None
+        ));
         // Leaving the bar schedules a fast hide (0.45 s)
         let leave_at = Some(1.0 + LEAVE_HIDE_S);
         assert!(!should_hide_controls(true, true, false, 1.2, 1.0, leave_at));
@@ -792,7 +799,21 @@ mod tests {
         // Hovering the bar or holding a popup open keeps it visible
         assert!(!should_hide_controls(true, true, true, 9.9, 1.0, Some(1.0)));
         // Welcome page (no item) or auto_hide disabled stays visible
-        assert!(!should_hide_controls(false, true, false, 9.9, 1.0, Some(1.0)));
-        assert!(!should_hide_controls(true, false, false, 9.9, 1.0, Some(1.0)));
+        assert!(!should_hide_controls(
+            false,
+            true,
+            false,
+            9.9,
+            1.0,
+            Some(1.0)
+        ));
+        assert!(!should_hide_controls(
+            true,
+            false,
+            false,
+            9.9,
+            1.0,
+            Some(1.0)
+        ));
     }
 }
