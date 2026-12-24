@@ -674,8 +674,8 @@ impl eframe::App for OnyxApp {
             egui::Panel::right("sidebar")
                 .resizable(true)
                 .default_size(264.0)
-                .min_width(210.0)
-                .max_width(480.0)
+                .min_size(210.0)
+                .max_size(480.0)
                 .frame(
                     egui::Frame::new()
                         .fill(Color32::from_rgb(8, 8, 11))
