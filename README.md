@@ -11,11 +11,18 @@
 
 OnyxView is a minimal media viewer for Windows with a dark, glass-style interface. Select a handful of files in Explorer (or open a whole folder), open them with OnyxView, and walk through all of them in one window. It is written in Rust (egui), plays video and audio through libVLC 3.0.24, and decodes HEIC/AVIF through runtime-loaded libheif + libde265 (LGPL-3.0+) + dav1d (BSD-2-Clause), all included in the installer so nothing else needs to be installed. The project was called UniViewer before it was renamed to OnyxView.
 
-**[Download the latest version (OnyxView-2.1.0-Setup.exe)](https://github.com/rezamxs/OnyxView/releases/latest)** · Windows 10/11 x64 · per-user installer (no admin required)
+**[Download the latest version (OnyxView-2.1.1-Setup.exe)](https://github.com/rezamxs/OnyxView/releases/latest)** · Windows 10/11 x64 · per-user installer (no admin required)
 
 ![OnyxView showing a photo with the Persian playlist open and a video with playback controls](docs/images/photo-and-video.gif)
 
 *Two screenshots from the Windows test run show the photo playlist and video controls.*
+
+## What's new in 2.1.1
+
+- **Redesigned app icon:** New modern obsidian lens mark across all Windows icon sizes (16–256 px).
+- **Subtitles stay visible when cropping:** Native Fill/Crop now uses `libvlc_video_set_crop_geometry` inside libVLC so subtitles are no longer clipped off the bottom of the frame.
+- **Snappier control bar:** Hides `0.45 s` after moving the cursor away from the bar (or out of the window) and `1.5 s` on idle, hides immediately when resuming video or pressing `Esc`, and toggles on click for photos/GIFs.
+- **UI/UX polish:** Sidebar filenames wrap onto 2 lines with `…`, right padding, full-name tooltips, item count, and an active-row accent indicator; control bar adds seek-bar hover time preview, accented Play/Pause button, smoother sliders, and a crisper dark-glass surface over native video.
 
 ## What's new in 2.1
 

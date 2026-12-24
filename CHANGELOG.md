@@ -2,6 +2,14 @@
 
 All notable changes to OnyxView. Versions follow [semantic versioning](https://semver.org).
 
+## [2.1.1] - 2026-12-24
+
+### Changed
+- Redesigned the app icon (`icon.svg`, `icon-small.svg`, `icon.png`, and 7-size `icon.ico`) with a modern obsidian lens mark.
+- Cropped native video directly via `libvlc_video_set_crop_geometry` so subtitles stay inside the visible frame instead of being clipped off when Fill/Crop is active.
+- Sped up bottom control-bar auto-hide: hides in `0.45 s` after moving the mouse off the bar (or leaving the window) and `1.5 s` on general idle (keeping auto-fullscreen at `3.0 s`), hides immediately on video resume or `Esc`, and toggles on click for photos/GIFs.
+- Polished UI/UX: wrapped sidebar filenames onto up to 2 lines with `…`, right padding, full-name hover tooltips, item count in the header, active-item accent bar, and wider resizable default (`264 px`); upgraded control bar surface in native video mode, accented Play/Pause button, seek-bar hover timestamp preview, and smoother sliders.
+
 ## [2.1.0] - 2026-12-23
 
 ### Added
@@ -49,6 +57,7 @@ A complete rewrite in Rust (egui + libVLC 3.0.24) that replaces the Python/PySid
 
 Last Python/PySide6 release. See the [v1.0.1 release](https://github.com/rezamxs/OnyxView/releases/tag/v1.0.1).
 
+[2.1.1]: https://github.com/rezamxs/OnyxView/releases/tag/v2.1.1
 [2.1.0]: https://github.com/rezamxs/OnyxView/releases/tag/v2.1.0
 [2.0.0]: https://github.com/rezamxs/OnyxView/releases/tag/v2.0.0
 [1.0.1]: https://github.com/rezamxs/OnyxView/releases/tag/v1.0.1

@@ -1,0 +1,6 @@
+# Exclude packaging scripts, installer script, and CI helper tools from GitHub
+# language statistics so the repository bar reflects the Rust application.
+rust/tools/** linguist-detectable=false
+rust/scripts/** linguist-detectable=false
+scripts/** linguist-detectable=false
+rust/installer/** linguist-detectable=false
