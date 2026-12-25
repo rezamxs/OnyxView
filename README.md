@@ -11,7 +11,7 @@
 
 OnyxView is a minimal media viewer for Windows with a dark, glass-style interface. Select a handful of files in Explorer (or open a whole folder), open them with OnyxView, and walk through all of them in one window. It is written in Rust (egui), plays video and audio through libVLC 3.0.24, and decodes HEIC/AVIF through runtime-loaded libheif + libde265 (LGPL-3.0+) + dav1d (BSD-2-Clause), all included in the installer so nothing else needs to be installed. The project was called UniViewer before it was renamed to OnyxView.
 
-**[Download the latest version (OnyxView-2.1.1-Setup.exe)](https://github.com/rezamxs/OnyxView/releases/latest)** · Windows 10/11 x64 · per-user installer (no admin required)
+**[Download the latest version (OnyxView-2.1.2-Setup.exe)](https://github.com/rezamxs/OnyxView/releases/latest)** · Windows 10/11 x64 · per-user installer (no admin required)
 
 ![OnyxView showing a photo with the mixed-media playlist open and a video with glass playback controls](docs/images/photo-and-video.gif)
 

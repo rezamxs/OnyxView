@@ -2,6 +2,12 @@
 
 All notable changes to OnyxView. Versions follow [semantic versioning](https://semver.org).
 
+## [2.1.2] - 2026-12-25
+
+### Fixed
+- Added `.jfif` and `.jpe` image extensions to the playlist classifier, Windows installer `Open with` / `SupportedTypes` registrations, and `register_open_with.ps1`.
+- Added automatic HEIF/HEIC/AVIF fallback when a `.jpg`/`.jfif` file contains an ISO BMFF `ftyp` header.
+
 ## [2.1.1] - 2026-12-24
 
 ### Changed
@@ -57,6 +63,7 @@ A complete rewrite in Rust (egui + libVLC 3.0.24) that replaces the Python/PySid
 
 Last Python/PySide6 release. See the [v1.0.1 release](https://github.com/rezamxs/OnyxView/releases/tag/v1.0.1).
 
+[2.1.2]: https://github.com/rezamxs/OnyxView/releases/tag/v2.1.2
 [2.1.1]: https://github.com/rezamxs/OnyxView/releases/tag/v2.1.1
 [2.1.0]: https://github.com/rezamxs/OnyxView/releases/tag/v2.1.0
 [2.0.0]: https://github.com/rezamxs/OnyxView/releases/tag/v2.0.0
