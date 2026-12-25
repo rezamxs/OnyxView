@@ -42,7 +42,8 @@ pub const AUDIO_EXTS: &[&str] = &[
 ];
 /// Animated WebP is shown as a still (first frame), like the Python app.
 pub const IMAGE_EXTS: &[&str] = &[
-    "jpg", "jpeg", "png", "bmp", "tiff", "tif", "ico", "svg", "webp", "avif", "heic", "heif",
+    "jpg", "jpeg", "jfif", "jpe", "png", "bmp", "tiff", "tif", "ico", "svg", "webp", "avif",
+    "heic", "heif",
 ];
 pub const ANIMATED_EXTS: &[&str] = &["gif", "apng"];
 

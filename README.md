@@ -106,7 +106,7 @@ When the playlist has focus, the arrow keys and <kbd>Enter</kbd> move through th
 |---|---|
 | Video | mp4, mkv, avi, mov, webm, wmv, flv, m4v, mpg, mpeg, ts, m2ts, 3gp, ogv, rm, rmvb |
 | Audio | mp3, wav, flac, aac, m4a, ogg, oga, opus, wma, amr, aiff |
-| Images | jpg, jpeg, png, bmp, tif, tiff, ico, svg, webp, avif, heic, heif |
+| Images | jpg, jpeg, jfif, jpe, png, bmp, tif, tiff, ico, svg, webp, avif, heic, heif |
 | Animated | gif, apng |
 | Subtitles (next to a video) | srt, ass, ssa, vtt |
 

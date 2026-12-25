@@ -115,7 +115,7 @@
 |---|---|
 | ویدیو | mp4, mkv, avi, mov, webm, wmv, flv, m4v, mpg, mpeg, ts, m2ts, 3gp, ogv, rm, rmvb |
 | صدا | mp3, wav, flac, aac, m4a, ogg, oga, opus, wma, amr, aiff |
-| عکس | jpg, jpeg, png, bmp, tif, tiff, ico, svg, webp, avif, heic, heif |
+| عکس | jpg, jpeg, jfif, jpe, png, bmp, tif, tiff, ico, svg, webp, avif, heic, heif |
 | متحرک | gif, apng |
 | زیرنویس (کنار ویدیو) | srt, ass, ssa, vtt |
 

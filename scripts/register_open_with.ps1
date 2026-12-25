@@ -1,4 +1,4 @@
-# Register OnyxView for "Open With" on Windows (per-user, HKCU).
+﻿# Register OnyxView for "Open With" on Windows (per-user, HKCU).
 # PowerShell 5.1 compatible — no null-coalescing operator, no PS7-only syntax.
 # Usage (run from the OnyxView folder, or pass -ExePath):
 #   powershell -ExecutionPolicy Bypass -File scripts\register_open_with.ps1
@@ -28,7 +28,7 @@ $Extensions = @(
     ".mpg", ".mpeg", ".ts", ".m2ts", ".3gp", ".ogv", ".rm", ".rmvb",
     ".mp3", ".wav", ".flac", ".aac", ".m4a", ".ogg", ".oga", ".opus",
     ".wma", ".amr", ".aiff",
-    ".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif", ".ico", ".svg",
+    ".jpg", ".jpeg", ".jfif", ".jpe", ".png", ".bmp", ".tiff", ".tif", ".ico", ".svg",
     ".webp", ".avif", ".heic", ".heif", ".gif", ".apng"
 )
 

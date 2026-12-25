@@ -161,13 +161,28 @@ fn ico_png(path: &Path) -> Option<RgbaImage> {
         .map(DynamicImage::into_rgba8)
 }
 
+/// True when the file starts with an ISO BMFF `ftyp` box (HEIF/HEIC/AVIF).
+fn looks_like_heif(path: &Path) -> bool {
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 12];
+    f.read_exact(&mut head).is_ok() && &head[4..8] == b"ftyp"
+}
+
 /// First frame (or the only one) of any supported still/animated file.
 fn decode_first(path: &Path) -> Result<RgbaImage, String> {
     match ext(path).as_str() {
         "heic" | "heif" | "avif" => decode_heif(path),
         "svg" => decode_svg(path),
         "ico" => decode_raster(path).or_else(|e| ico_png(path).ok_or(e)),
-        _ => decode_raster(path),
+        _ => decode_raster(path).or_else(|e| {
+            if looks_like_heif(path) {
+                decode_heif(path)
+            } else {
+                Err(e)
+            }
+        }),
     }
 }
 
@@ -329,6 +344,22 @@ mod tests {
         match decode(&gif, true, 10).expect("gif decodes") {
             Decoded::Anim(f) => assert_eq!(f[0].0.dimensions(), (10, 5)),
             Decoded::Still(_) => panic!("expected anim"),
+        }
+    }
+
+    #[test]
+    fn jfif_and_jpe_extensions_decode_as_jpeg() {
+        let dir = tempfile::tempdir().expect("tmp");
+        for name in ["photo.jfif", "photo.JPE"] {
+            let p = dir.path().join(name);
+            assert_eq!(crate::playlist::classify(&p), crate::playlist::Kind::Image);
+            image::RgbImage::from_pixel(6, 4, image::Rgb([20, 120, 220]))
+                .save_with_format(&p, image::ImageFormat::Jpeg)
+                .expect("save jpeg");
+            match decode(&p, false, 4096).expect("jfif/jpe decodes") {
+                Decoded::Still(img) => assert_eq!(img.dimensions(), (6, 4)),
+                Decoded::Anim(_) => panic!("expected still image"),
+            }
         }
     }
 }
