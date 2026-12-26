@@ -2,20 +2,23 @@
 
 **English** | [فارسی](README.fa.md)
 
-[![Rust CI](https://github.com/rezamxs/OnyxView/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/rezamxs/OnyxView/actions/workflows/rust.yml?query=branch%3Amain)
-[![Release](https://img.shields.io/github/v/release/rezamxs/OnyxView?sort=semver)](https://github.com/rezamxs/OnyxView/releases/latest)
-[![Platform: Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D6)](#requirements)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/rezamxs/OnyxView/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/rezamxs/OnyxView/actions/workflows/rust.yml)
+[![Release](https://img.shields.io/github/v/release/rezamxs/OnyxView?sort=semver&style=flat-square&color=087F8C)](https://github.com/rezamxs/OnyxView/releases/latest)
+[![Release asset downloads](https://img.shields.io/github/downloads/rezamxs/OnyxView/total?style=flat-square&label=asset%20downloads&color=4267AC)](https://github.com/rezamxs/OnyxView/releases)
+[![MIT license](https://img.shields.io/badge/license-MIT-42526A?style=flat-square)](LICENSE)
 
-> One playlist for everything in a folder: photos, GIFs, voice notes and videos, with Next and Previous instead of opening files one by one.
+**One playlist for a whole folder.** Open a mix of photos, GIFs, voice notes and videos from Explorer. Move between them with Previous and Next. OnyxView bundles libVLC and runs on 64-bit Windows 10 and 11.
 
-OnyxView is a minimal media viewer for Windows with a dark, glass-style interface. Select a handful of files in Explorer (or open a whole folder), open them with OnyxView, and walk through all of them in one window. It is written in Rust (egui), plays video and audio through libVLC 3.0.24, and decodes HEIC/AVIF through runtime-loaded libheif + libde265 (LGPL-3.0+) + dav1d (BSD-2-Clause), all included in the installer so nothing else needs to be installed. The project was called UniViewer before it was renamed to OnyxView.
-
-**[Download the latest version (OnyxView-2.1.2-Setup.exe)](https://github.com/rezamxs/OnyxView/releases/latest)** · Windows 10/11 x64 · per-user installer (no admin required)
+[Download the Windows installer](https://github.com/rezamxs/OnyxView/releases/latest) · [Installation](#install) · [Changelog](CHANGELOG.md)
 
 ![OnyxView showing a photo with the mixed-media playlist open and a video with glass playback controls](docs/images/photo-and-video.gif)
 
-*Two screenshots from the Windows test run show the photo playlist and video controls.*
+## New in [2.1.2](https://github.com/rezamxs/OnyxView/releases/tag/v2.1.2)
+
+Open JPEG files with `.jfif` and `.jpe` extensions. OnyxView also recognizes HEIF and AVIF images saved with misleading `.jpg` or `.jfif` names.
+
+<details>
+<summary>Earlier releases</summary>
 
 ## What's new in 2.1.1
 
@@ -45,6 +48,8 @@ Version 2.0 is a complete rewrite in Rust that replaces the Python/PySide6 app.
 
 The earlier Python/PySide6 version is still available as [release v1.0.1](https://github.com/rezamxs/OnyxView/releases/tag/v1.0.1) and in the git history.
 
+</details>
+
 ## Features
 
 - **One mixed playlist.** Images, GIFs, video and audio share one list. Opening a single file loads its whole folder and starts at that file. Files are sorted naturally (`file2` before `file10`).
@@ -63,6 +68,7 @@ The earlier Python/PySide6 version is still available as [release v1.0.1](https:
 - **Playlist sidebar** with thumbnails built in the background, so big folders stay responsive.
 - **English and Persian (فارسی)** interface with right-to-left layout; your choice is remembered.
 
+<a id="install"></a>
 ## Download, install and uninstall
 
 1. Go to the [latest release](https://github.com/rezamxs/OnyxView/releases/latest) and download **`OnyxView-<version>-Setup.exe`** (and optional `.sha256` checksum).
@@ -111,6 +117,22 @@ When the playlist has focus, the arrow keys and <kbd>Enter</kbd> move through th
 | Subtitles (next to a video) | srt, ass, ssa, vtt |
 
 Animated WebP files are shown as a still image (first frame). CI plays H.264, HEVC 10-bit, AV1, VP9, MPEG-2/-4, WMV, RealVideo and a 4K clip on every build.
+
+## From Python to Rust
+
+```mermaid
+flowchart TD
+  A["Files and folders"] --> B["Background scan"]
+  B --> C["Playlist in egui"]
+  C --> D["Image decoder"]
+  C --> E["libVLC"]
+  D --> F["Photo view"]
+  E --> G["Audio and video playback"]
+```
+
+The Python edition used PySide6 and relied on media components installed on the user's machine. The Rust edition pairs egui with a bundled copy of libVLC. By default, libVLC renders video directly into a native Windows child window.
+
+[Background workers](rust/src/app/workers.rs) scan folders and discover subtitles off the UI thread. The [porting notes](docs/RUST-PORT.md) compare the two designs and explain the fallback renderer.
 
 ## Build from source
 

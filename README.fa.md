@@ -6,22 +6,25 @@
 
 </div>
 
-[![Rust CI](https://github.com/rezamxs/OnyxView/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/rezamxs/OnyxView/actions/workflows/rust.yml?query=branch%3Amain)
-[![Release](https://img.shields.io/github/v/release/rezamxs/OnyxView?sort=semver)](https://github.com/rezamxs/OnyxView/releases/latest)
-[![Platform: Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D6)](#پیشنیازها)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/rezamxs/OnyxView/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/rezamxs/OnyxView/actions/workflows/rust.yml)
+[![Release](https://img.shields.io/github/v/release/rezamxs/OnyxView?sort=semver&style=flat-square&color=087F8C)](https://github.com/rezamxs/OnyxView/releases/latest)
+[![Release asset downloads](https://img.shields.io/github/downloads/rezamxs/OnyxView/total?style=flat-square&label=asset%20downloads&color=4267AC)](https://github.com/rezamxs/OnyxView/releases)
+[![MIT license](https://img.shields.io/badge/license-MIT-42526A?style=flat-square)](LICENSE)
 
 <div dir="rtl">
 
-> یک لیست پخش برای همه‌چیزِ یک پوشه: عکس، گیف، ویس و ویدیو؛ با «بعدی» و «قبلی» بینشان جابه‌جا شوید، به‌جای اینکه تک‌تک بازشان کنید.
+**یک پوشه، یک فهرست پخش.** عکس، گیف، پیام صوتی و ویدیو را از اکسپلورر باز کنید و با کلیدهای قبلی و بعدی بین آن‌ها جابه‌جا شوید. OnyxView برای ویندوز ۱۰ و ۱۱ نسخهٔ ۶۴ بیتی ساخته شده و پخش‌کنندهٔ موردنیاز را همراه خود دارد.
 
-اونیکس‌ویو یک نمایشگر مدیای ساده و سبک برای ویندوز است، با ظاهری تیره و شیشه‌ای. چند فایل را در اکسپلورر انتخاب کنید (یا کل یک پوشه را باز کنید)، با اونیکس‌ویو بازشان کنید و همه را در یک پنجره ببینید. برنامه با Rust (رابط کاربری egui) نوشته شده، ویدیو و صدا را با libVLC 3.0.24 پخش می‌کند و عکس‌های HEIC/AVIF را به‌صورت پویا با `libheif` + `libde265` (LGPL-3.0+) و `dav1d` (BSD-2-Clause) باز می‌کند که همگی داخل نصاب هستند. نام قبلی این پروژه UniViewer بود که بعدتر به OnyxView تغییر کرد.
-
-**[دانلود آخرین نسخه (OnyxView-2.1.2-Setup.exe)](https://github.com/rezamxs/OnyxView/releases/latest)** · ویندوز ۱۰/۱۱ ۶۴بیتی · نصاب مخصوص کاربر (بدون نیاز به ادمین)
+[دانلود نصاب ویندوز](https://github.com/rezamxs/OnyxView/releases/latest) · [راهنمای نصب](#install) · [تاریخچهٔ تغییرات](CHANGELOG.md)
 
 ![نمایش عکس همراه با فهرست فایل‌ها و نمای کنترل پخش ویدیو در OnyxView](docs/images/photo-and-video.gif)
 
-*این دو تصویر از اجرای آزمایشی برنامه روی ویندوز گرفته شده‌اند و فهرست فایل‌ها و کنترل‌های پخش ویدیو را نشان می‌دهند.*
+## تازه‌های [نسخهٔ ۲.۱.۲](https://github.com/rezamxs/OnyxView/releases/tag/v2.1.2)
+
+اکنون فایل‌های JPEG با پسوند `.jfif` و `.jpe` هم باز می‌شوند. اگر محتوای یک فایل با پسوند `.jpg` یا `.jfif` در واقع HEIF یا AVIF باشد، برنامه نوع تصویر را از روی محتوای آن تشخیص می‌دهد.
+
+<details>
+<summary>تغییرات نسخه‌های قبلی</summary>
 
 ## تازه‌های نسخه‌ی ۲.۱.۱
 
@@ -51,6 +54,8 @@
 
 نسخه‌ی قبلی (پایتون و PySide6) همچنان در [نسخه‌ی v1.0.1](https://github.com/rezamxs/OnyxView/releases/tag/v1.0.1) و تاریخچه‌ی git در دسترس است.
 
+</details>
+
 ## قابلیت‌ها
 
 - **یک لیست پخش برای همه‌چیز:** عکس، گیف، ویدیو و صدا کنار هم در یک لیست قرار می‌گیرند. اگر فقط یک فایل را باز کنید، کل پوشه‌اش بارگذاری می‌شود و پخش از همان فایل شروع می‌شود. ترتیب فایل‌ها طبیعی است (`file2` قبل از `file10`).
@@ -69,6 +74,7 @@
 - **نوار کناری لیست پخش** با پیش‌نمایش کوچک که در پس‌زمینه ساخته می‌شود تا پوشه‌های بزرگ هم روان بمانند.
 - **رابط انگلیسی و فارسی** با چیدمان راست‌به‌چپ؛ زبان انتخابی شما به خاطر سپرده می‌شود.
 
+<a id="install"></a>
 ## دانلود، نصب و حذف
 
 ۱. به [آخرین نسخه](https://github.com/rezamxs/OnyxView/releases/latest) بروید و فایل **`OnyxView-<version>-Setup.exe`** (و در صورت نیاز فایل `.sha256` آن) را دانلود کنید.
@@ -120,6 +126,22 @@
 | زیرنویس (کنار ویدیو) | srt, ass, ssa, vtt |
 
 فایل‌های WebP متحرک به‌صورت عکس ثابت (فریم اول) نمایش داده می‌شوند. CI در هر ساخت H.264، HEVC ده‌بیتی، AV1، VP9، MPEG-2/-4، WMV، RealVideo و یک ویدیوی 4K را پخش می‌کند.
+
+## از پایتون به Rust
+
+```mermaid
+flowchart TD
+  A["Files and folders"] --> B["Background scan"]
+  B --> C["Playlist in egui"]
+  C --> D["Image decoder"]
+  C --> E["libVLC"]
+  D --> F["Photo view"]
+  E --> G["Audio and video playback"]
+```
+
+در نسخهٔ اولیه، رابط با PySide6 ساخته شده بود و پخش ویدیو به امکانات نصب‌شده روی سیستم کاربر وابسته بود. در نسخهٔ Rust، رابط با egui ساخته می‌شود و نصاب، libVLC را هم همراه دارد. در حالت پیش‌فرض، libVLC تصویر را مستقیم در پنجرهٔ ویندوز نمایش می‌دهد.
+
+[پردازش پس‌زمینه](rust/src/app/workers.rs) فهرست پوشه را می‌سازد و فایل زیرنویس را پیدا می‌کند تا رابط منتظر خواندن دیسک نماند. [یادداشت‌های مهاجرت](docs/RUST-PORT.md) انتخاب‌های فنی و مسیر جایگزین پخش را توضیح می‌دهند.
 
 ## ساخت از سورس
 
