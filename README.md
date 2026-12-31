@@ -56,7 +56,7 @@ The earlier Python/PySide6 version is still available as [release v1.0.1](https:
 - **Open with from Explorer.** Select several files, right-click, **Open with → OnyxView**: one window opens with all of them. While OnyxView is running, newly opened files go to the same window instead of a second one.
 - **Drag and drop** adds files to the current list without duplicates.
 - **Broken files don't stop you.** Unsupported files are skipped (a toast shows how many). A file that can't be played shows a "can't play" page and OnyxView moves on to the next file that works.
-- **Playback controls:** play/pause, seek bar, volume and mute, speed from 0.25× to 4×, loop, fullscreen, media keys (Play/Pause, Stop, Next, Previous while the window has focus). The controls hide after 3 seconds without mouse movement.
+- **Playback controls:** play/pause, seek bar, volume and mute, speed from 0.25× to 4×, loop, fullscreen, media keys (Play/Pause, Stop, Next, Previous while the window has focus). The controls hide `0.45 s` after leaving the bar and `1.5 s` on idle.
 - **Resume:** a video or audio file reopens where you left it, also after closing the app.
 - **Subtitles:** `name.srt` / `.ass` / `.ssa` / `.vtt` and `name.fa.*` next to a video load automatically; Persian subtitles in Windows-1256 ("ANSI") or UTF-8 both display correctly. Pick embedded or loaded tracks from the captions button or the right-click menu; <kbd>V</kbd> cycles them, <kbd>G</kbd> / <kbd>H</kbd> shift them by 100 ms.
 - **Audio tracks:** choose from the same menus, or <kbd>B</kbd>.
@@ -172,9 +172,13 @@ OnyxView works entirely offline. It does not connect to the internet, collect us
 
 On first launch after upgrading from v2.0.0 or a portable copy, any existing `app.ron` / `onyxview.log` found next to `OnyxView.exe` or in `%LOCALAPPDATA%\OnyxView\` is copied into `%APPDATA%\OnyxView\` (without overwriting newer data).
 
-## License
+## Contributing
 
-[MIT](LICENSE). Icons: [Lucide](https://lucide.dev) (ISC). Font: Vazirmatn (SIL OFL 1.1).
+Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for local build, formatting, clippy, and test commands before submitting changes.
+
+## License and third-party notices
+
+[MIT](LICENSE). Full attribution and license texts for bundled assets and libraries are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Icons: [Lucide](https://lucide.dev) (ISC). Font: [Vazirmatn](https://github.com/rastikerdar/vazirmatn) (SIL OFL 1.1, [`rust/assets/Vazirmatn-OFL.txt`](rust/assets/Vazirmatn-OFL.txt)).
 
 The installer also carries:
 
