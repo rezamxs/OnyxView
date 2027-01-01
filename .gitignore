@@ -12,3 +12,8 @@ build/
 *.7z
 *.part*.rar
 *.00[0-9]
+
+# Local environment overrides (keep rust/scripts/libvlc.env and libheif.env tracked)
+.env
+.env.local
+.env.*.local
